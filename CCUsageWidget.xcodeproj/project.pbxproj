@@ -276,6 +276,7 @@
 		E73264967292A2593561CBCA /* ClaudePlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAB5CF8868DC08111CC916BF /* ClaudePlan.swift */; };
 		E75D0371223269AF9101AF6E /* HydrogenOrchestratorPricingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFCA9BD39723C9E97462CDF6 /* HydrogenOrchestratorPricingTests.swift */; };
 		E77C3550A9D0E65C1A3E9AF1 /* TimeParsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6BD0BCA9E3975AC633FC3FF /* TimeParsing.swift */; };
+		E7BB87B391DC0B31A1854085 /* WALReadOnlyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C627706122C7DC4DEB52DC87 /* WALReadOnlyTests.swift */; };
 		E7EC69F38405B69289B99CB6 /* NiceScale.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEE9EE50B0C471159BCFDC9A /* NiceScale.swift */; };
 		E86BCAFEEE947CF133D2326B /* MenuBarDataLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60F5822308D03B3BD280180D /* MenuBarDataLoader.swift */; };
 		E8C8E173E18F9ABA68C01839 /* DirListCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BC51416C9BC4ED6869BC931 /* DirListCache.swift */; };
@@ -474,6 +475,7 @@
 		C4D584EE6E87C0844CE987F0 /* QuotaService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaService.swift; sourceTree = "<group>"; };
 		C5961E0610DE25AB1C57F7C7 /* HTTPDownloadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTTPDownloadTests.swift; sourceTree = "<group>"; };
 		C5D2498591D36FB30C840D74 /* SessionOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionOverlay.swift; sourceTree = "<group>"; };
+		C627706122C7DC4DEB52DC87 /* WALReadOnlyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WALReadOnlyTests.swift; sourceTree = "<group>"; };
 		CAA25E78D961070EDBD05FBD /* brand-claude.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-claude.png"; sourceTree = "<group>"; };
 		CBD08CFCAAB420E1803400E4 /* OmpUsageParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmpUsageParsingTests.swift; sourceTree = "<group>"; };
 		CE330C4F84DEDFFC2BB8CE6C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -664,6 +666,7 @@
 				7956EC6440F54CE21ECC59EA /* UsageFirstDateTests.swift */,
 				BA8DAFF3CCEE62A47CCC0700 /* UsageStoreTests.swift */,
 				4C6F71B17198DB1346AD0B71 /* UsageWindowTests.swift */,
+				C627706122C7DC4DEB52DC87 /* WALReadOnlyTests.swift */,
 				54F83472BBFAA94652964AD2 /* WidthGovernorTests.swift */,
 			);
 			path = Tests;
@@ -1276,6 +1279,7 @@
 				1635BCDD5D777AB253C584AC /* UsageStoreTests.swift in Sources */,
 				5F4C065AFB71A5FB98D27014 /* UsageWindow.swift in Sources */,
 				F49625740A47136DD83F63A5 /* UsageWindowTests.swift in Sources */,
+				E7BB87B391DC0B31A1854085 /* WALReadOnlyTests.swift in Sources */,
 				3CF5C584B14ED462AFBCCFA0 /* WidthGovernor.swift in Sources */,
 				BE6B961EB15B3F8095D28A05 /* WidthGovernorTests.swift in Sources */,
 			);

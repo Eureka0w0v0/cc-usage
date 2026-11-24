@@ -43,21 +43,56 @@ public final class UsageStore: @unchecked Sendable {
         self.pending = PendingRowsMerger(sources)
     }
 
-    // 只读打开（mode=ro，尊重 WAL，绝不写库）
+    // 只读打开（绝不写库，也不改它的日志模式、不替它建旁文件）
     func openRO() throws -> OpaquePointer {
+        let handle = try Self.openReadOnly(path)
+        // 装内置定价兜底表(TEMP;只读库照样可建,temp 库独立于主库)。用于给
+        // cc-switch 尚未收录定价、成本被写成 0 的行现场补算。建表失败不致命：
+        // costL/costR 的子查询取不到行会回落 0,即旧行为。
+        ModelPricing.installFallbackTable(handle)
+        return handle
+    }
+
+    /// mode=ro 打开；遇到「WAL 库、旁边没有 -wal」就改用 immutable 重开。
+    ///
+    /// cc-switch v4.0.40（#9820）起每次开库都把库切成 WAL。它正常退出时最后一个连接做完 checkpoint、删掉 -wal 和 -shm；
+    /// 系统自带的 SQLite 这时不肯给只读连接建旁文件，第一条语句就报 SQLITE_CANTOPEN（「unable to open database file」）。
+    /// 没有 -wal 说明主文件就是全部已提交的数据，immutable=1（不加锁、不碰旁文件）读出来是完整的。有 -wal 时绝不能
+    /// 这样做——immutable 会无视 WAL 里还没 checkpoint 的行（实测），只能照常返回、让后面的查询如实报错。
+    /// immutable 不加锁：读的那几毫秒里 cc-switch 恰好启动并 checkpoint，这一次可能读到新旧混杂的页；
+    /// 下一次刷新时旁文件已经在了，会走回正常路径。
+    static func openReadOnly(_ path: String,
+                             walExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) throws -> OpaquePointer {
+        let handle = try openHandle("file:\(path)?mode=ro")
+        guard shouldReopenImmutable(probe: probe(handle), walExists: walExists(path + "-wal")) else { return handle }
+        sqlite3_close(handle)
+        return try openHandle("file:\(path)?mode=ro&immutable=1")
+    }
+
+    /// 只看主码（扩展码的低 8 位就是主码）：只有「打不开」且没有 -wal 时才改用 immutable。
+    static func shouldReopenImmutable(probe rc: Int32, walExists: Bool) -> Bool {
+        (rc & 0xFF) == SQLITE_CANTOPEN && !walExists
+    }
+
+    private static func openHandle(_ uri: String) throws -> OpaquePointer {
         var db: OpaquePointer?
-        let uri = "file:\(path)?mode=ro"
         let rc = sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil)
         guard rc == SQLITE_OK, let handle = db else {
             if let db { sqlite3_close(db) }
             throw UsageStoreError.open(rc)
         }
         sqlite3_busy_timeout(handle, 2000)
-        // 装内置定价兜底表(TEMP;只读库照样可建,temp 库独立于主库)。用于给
-        // cc-switch 尚未收录定价、成本被写成 0 的行现场补算。建表失败不致命：
-        // costL/costR 的子查询取不到行会回落 0,即旧行为。
-        ModelPricing.installFallbackTable(handle)
         return handle
+    }
+
+    /// 读一次 schema：WAL 的旁文件要到第一条语句才打开，打开阶段的错误在这里暴露。返回 SQLITE_OK 或出错的返回码。
+    private static func probe(_ db: OpaquePointer) -> Int32 {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        let rc = sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master LIMIT 1", -1, &stmt, nil)
+        guard rc == SQLITE_OK else { return rc }
+        let step = sqlite3_step(stmt)
+        return step == SQLITE_ROW || step == SQLITE_DONE ? SQLITE_OK : step
     }
 
     /// prepare + 绑定；失败抛 .prepare(sql)。调用方负责 sqlite3_finalize（通常 defer）。
