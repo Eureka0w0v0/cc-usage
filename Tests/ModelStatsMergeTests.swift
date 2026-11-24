@@ -18,6 +18,22 @@ final class ModelStatsMergeTests: XCTestCase {
         XCTAssertEqual(rows.map(\.model), ["c", "a", "b"])
     }
 
+    // 命中率的分子分母（上游 v4.0.40）：同价档合并时库内合计、叠加行分组都相加（上游 stats.cache_read_tokens += …）。
+    // 负责杀的变异体：DBTotals.add 漏加 cache / 叠加行分组合并（Group.merge）漏加 cache / 行里没带上叠加行的 cache。
+    func testCacheTotalsAddAcrossMergedTiersAndOverlay() {
+        var base = totals(1, cost: 1)
+        base.cache = CacheTotals(readTokens: 10, cacheableInputTokens: 40)
+        var high = totals(1, cost: 1)
+        high.cache = CacheTotals(readTokens: 5, cacheableInputTokens: 20)
+        var overlay = OverlayStats.Group()
+        overlay.requests = 1
+        overlay.cache = CacheTotals(readTokens: 3, cacheableInputTokens: 4)
+        let rows = ModelStatsMerge.rows(db: ["m": base, "m-high": high], overlay: ["m-low": overlay],
+                                        exactSamples: [:], estimatedSamples: [:],
+                                        statisticsModel: { $0.hasPrefix("m") ? "m" : $0 })
+        XCTAssertEqual(rows.map(\.cache), [CacheTotals(readTokens: 18, cacheableInputTokens: 64)])
+    }
+
     // 库内合计、叠加行分组都按统计口径相加；首字样本合到一起再取中位数（不是各档中位数的中位数或平均）。
     // 负责杀的变异体：样本没合并（只取基础档的）/ 叠加行没按统计口径归并 / 速度累计漏加 / 成功数漏加叠加行。
     func testMergesTotalsOverlayAndPooledSamples() {

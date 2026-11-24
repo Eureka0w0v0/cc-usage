@@ -75,6 +75,7 @@ enum BridgePayload {
             "successRate": s.successRate,
             "avgLatencyMs": s.avgLatencyMs,
         ].merging(performance(s.performance)) { current, _ in current }
+            .merging(cache(s.cache)) { current, _ in current }
     }
 
     // ModelStatRow → ModelStats（successRate 是 v4 前端的必填字段，缺了模型页签整页白屏）
@@ -87,6 +88,15 @@ enum BridgePayload {
             "avgCostPerRequest": Fmt.usd6(s.avgCostPerRequest),
             "successRate": s.successRate,
         ].merging(performance(s.performance)) { current, _ in current }
+            .merging(cache(s.cache)) { current, _ in current }
+    }
+
+    // CacheTotals → ProviderStats / ModelStats 的命中率分子分母（上游 v4.0.40；缺了「命中率」一列全是「—」）
+    private static func cache(_ c: CacheTotals) -> [String: Any] {
+        return [
+            "cacheReadTokens": c.readTokens,
+            "cacheableInputTokens": c.cacheableInputTokens,
+        ]
     }
 
     // StatsPerformance → ProviderStats / ModelStats 的六个速度、首字字段（中位数缺失时为 null）

@@ -38,7 +38,8 @@ extension UsageStore {
         SELECT provider_id, app_type, provider_name,
                SUM(request_count), SUM(total_tokens), SUM(total_cost), SUM(success_count),
                SUM(latency_sum),
-               SUM(speed_output), SUM(speed_gen_ms), SUM(est_output), SUM(est_ms)
+               SUM(speed_output), SUM(speed_gen_ms), SUM(est_output), SUM(est_ms),
+               SUM(cache_read), SUM(cacheable)
         FROM (
             SELECT l.provider_id, l.app_type, \(Self.providerNameCoalesce) AS provider_name,
                    COUNT(*) AS request_count,
@@ -46,7 +47,8 @@ extension UsageStore {
                    COALESCE(SUM(\(costL(db))), 0) AS total_cost,
                    COALESCE(SUM(CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END), 0) AS success_count,
                    COALESCE(SUM(l.latency_ms), 0) AS latency_sum,
-                   \(Self.speedSumsL)
+                   \(Self.speedSumsL),
+                   \(cacheSums(db, "l"))
             FROM proxy_request_logs l
             \(Self.providersJoinL)
             \(detailWhere)
@@ -58,7 +60,8 @@ extension UsageStore {
                    COALESCE(SUM(\(costR(db))), 0),
                    COALESCE(SUM(r.success_count), 0),
                    COALESCE(SUM(r.avg_latency_ms * r.request_count), 0),
-                   0, 0, 0, 0
+                   0, 0, 0, 0,
+                   \(cacheSums(db, "r"))
             FROM usage_daily_rollups r
             \(Self.providersJoin(log: "r", provider: "p2"))
             \(rollupWhere)
@@ -92,6 +95,8 @@ extension UsageStore {
             var performance = Self.readPerformance(stmt, from: 8, exact: exact[key].map(OverlayStats.median),
                                                    estimated: estimated[key].map(OverlayStats.median))
             ov.addEstimatedSpeed(to: &performance)
+            var cache = Self.readCache(stmt, from: 12)
+            cache.add(ov.cache)
             out.append(ProviderStatRow(
                 providerId: providerId,
                 appType: appType,
@@ -101,7 +106,8 @@ extension UsageStore {
                 totalCost: sqlite3_column_double(stmt, 5) + ov.cost,
                 successRate: Self.successRate(sqlite3_column_int64(stmt, 6) + ov.successes, of: requests),
                 avgLatencyMs: Self.averageLatency(sqlite3_column_int64(stmt, 7) + ov.latencySum, of: requests),
-                performance: performance
+                performance: performance,
+                cache: cache
             ))
         }
         // 只有叠加行的分组
@@ -113,7 +119,7 @@ extension UsageStore {
                                        requestCount: ov.requests, totalTokens: ov.tokens, totalCost: ov.cost,
                                        successRate: Self.successRate(ov.successes, of: ov.requests),
                                        avgLatencyMs: Self.averageLatency(ov.latencySum, of: ov.requests),
-                                       performance: performance))
+                                       performance: performance, cache: ov.cache))
         }
         if hasOverlay { out.sort { $0.totalCost > $1.totalCost } }
         return out
@@ -129,14 +135,16 @@ extension UsageStore {
         let (rollupWhere, rollupBinds) = rollupStatsWhere(db, f, calendar)
         let sql = """
         SELECT model, SUM(request_count), SUM(total_tokens), SUM(total_cost), SUM(success_count),
-               SUM(speed_output), SUM(speed_gen_ms), SUM(est_output), SUM(est_ms)
+               SUM(speed_output), SUM(speed_gen_ms), SUM(est_output), SUM(est_ms),
+               SUM(cache_read), SUM(cacheable)
         FROM (
             SELECT \(Self.effectiveModelL) AS model,
                    COUNT(*) AS request_count,
                    COALESCE(SUM(\(realTotalTokens(db, "l"))), 0) AS total_tokens,
                    COALESCE(SUM(\(costL(db))), 0) AS total_cost,
                    COALESCE(SUM(CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END), 0) AS success_count,
-                   \(Self.speedSumsL)
+                   \(Self.speedSumsL),
+                   \(cacheSums(db, "l"))
             FROM proxy_request_logs l
             \(Self.providersJoinL)
             \(detailWhere)
@@ -147,7 +155,8 @@ extension UsageStore {
                    COALESCE(SUM(\(realTotalTokens(db, "r"))), 0),
                    COALESCE(SUM(\(costR(db))), 0),
                    COALESCE(SUM(r.success_count), 0),
-                   0, 0, 0, 0
+                   0, 0, 0, 0,
+                   \(cacheSums(db, "r"))
             FROM usage_daily_rollups r
             \(Self.providersJoin(log: "r", provider: "p2"))
             \(rollupWhere)
@@ -172,7 +181,8 @@ extension UsageStore {
             totals[SQLite.text(stmt, 0)] = ModelStatsMerge.DBTotals(
                 requests: sqlite3_column_int64(stmt, 1), tokens: sqlite3_column_int64(stmt, 2),
                 cost: sqlite3_column_double(stmt, 3), successes: sqlite3_column_int64(stmt, 4),
-                speed: Self.readPerformance(stmt, from: 5, exact: nil, estimated: nil))
+                speed: Self.readPerformance(stmt, from: 5, exact: nil, estimated: nil),
+                cache: Self.readCache(stmt, from: 9))
         }
         // 同价推理档并到基础模型（上游 #8845）；首字中位数按并好的样本重新取，排序 = 成本降序、同成本按模型名
         let statistics = statisticsModelResolver(db, models: Set(totals.keys).union(overlay.keys))
@@ -213,6 +223,12 @@ extension UsageStore {
     /// 平均耗时：耗时之和整除请求数，请求数为 0 时为 0（同上游的 SQL 写法）。
     static func averageLatency(_ sum: Int64, of requests: Int64) -> Int64 {
         requests > 0 ? sum / requests : 0
+    }
+
+    /// 从主查询第 `c` 列起读命中率的两列（缓存命中、可缓存输入）。负数按 0（同上游 `.max(0)`）。
+    static func readCache(_ stmt: OpaquePointer?, from c: Int32) -> CacheTotals {
+        CacheTotals(readTokens: max(0, sqlite3_column_int64(stmt, c)),
+                    cacheableInputTokens: max(0, sqlite3_column_int64(stmt, c + 1)))
     }
 
     /// 从主查询第 `c` 列起读四个速度累计列，配上两组首字中位数。

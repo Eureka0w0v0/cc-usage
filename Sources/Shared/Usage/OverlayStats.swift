@@ -19,6 +19,8 @@ enum OverlayStats {
         var estOutputTokens: Int64 = 0
         var estDurationMs: Int64 = 0
         var firstTokens: [Int64] = []
+        /// 命中率的分子分母。叠加行的 input 就是新增输入（JSONL 里缓存单列），可缓存输入 = input + 缓存写入 + 缓存命中。
+        var cache = CacheTotals()
 
         mutating func add(_ r: OverlayRow) {
             requests += 1
@@ -32,6 +34,7 @@ enum OverlayStats {
                 estDurationMs += r.latencyMs
             }
             if let ms = r.firstTokenMs { firstTokens.append(max(0, ms)) }
+            cache.add(CacheTotals(readTokens: r.cacheRead, cacheableInputTokens: r.input + r.cacheCreation + r.cacheRead))
         }
 
         func addEstimatedSpeed(to performance: inout StatsPerformance) {
@@ -50,6 +53,7 @@ enum OverlayStats {
             estOutputTokens += o.estOutputTokens
             estDurationMs += o.estDurationMs
             firstTokens += o.firstTokens
+            cache.add(o.cache)
         }
     }
 

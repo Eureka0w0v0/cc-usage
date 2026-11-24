@@ -148,6 +148,25 @@ public struct StatsPerformance: Sendable, Equatable {
     public init() {}
 }
 
+/// 统计表「命中率」一列的分子分母（对齐上游 v4.0.40 ProviderStats / ModelStats 的 cache_read_tokens /
+/// cacheable_input_tokens）。命中率 = 缓存命中 ÷ 可缓存输入，与指标卡同口径，前端自己除；分母为 0 时前端显示「—」。
+public struct CacheTotals: Sendable, Equatable {
+    /// 缓存命中 Tokens：命中率的分子。
+    public var readTokens: Int64 = 0
+    /// 可缓存输入 = 新增输入（按 input_token_semantics 归一）+ 缓存写入 + 缓存命中：命中率的分母。
+    public var cacheableInputTokens: Int64 = 0
+
+    public init(readTokens: Int64 = 0, cacheableInputTokens: Int64 = 0) {
+        self.readTokens = readTokens
+        self.cacheableInputTokens = cacheableInputTokens
+    }
+
+    mutating func add(_ o: CacheTotals) {
+        readTokens += o.readTokens
+        cacheableInputTokens += o.cacheableInputTokens
+    }
+}
+
 /// 对齐 ProviderStats（types/usage.ts）。
 public struct ProviderStatRow: Sendable {
     public var providerId: String
@@ -159,6 +178,7 @@ public struct ProviderStatRow: Sendable {
     public var successRate: Double
     public var avgLatencyMs: Int64
     public var performance = StatsPerformance()
+    public var cache = CacheTotals()
 }
 
 /// 对齐 ModelStats（types/usage.ts）。
@@ -171,4 +191,5 @@ public struct ModelStatRow: Sendable {
     /// v4 前端必填：缺了切到模型页签整页白屏。
     public var successRate: Double = 0
     public var performance = StatsPerformance()
+    public var cache = CacheTotals()
 }

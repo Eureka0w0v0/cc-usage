@@ -11,6 +11,7 @@ enum ModelStatsMerge {
         var cost: Double = 0
         var successes: Int64 = 0
         var speed = StatsPerformance()
+        var cache = CacheTotals()
 
         mutating func add(_ o: DBTotals) {
             requests += o.requests
@@ -21,6 +22,7 @@ enum ModelStatsMerge {
             speed.speedGenerationMs += o.speed.speedGenerationMs
             speed.estSpeedOutputTokens += o.speed.estSpeedOutputTokens
             speed.estSpeedDurationMs += o.speed.estSpeedDurationMs
+            cache.add(o.cache)
         }
     }
 
@@ -51,10 +53,12 @@ enum ModelStatsMerge {
             g.addEstimatedSpeed(to: &performance)
             let requests = t.requests + g.requests
             let cost = t.cost + g.cost
+            var cache = t.cache
+            cache.add(g.cache)
             return ModelStatRow(model: model, requestCount: requests, totalTokens: t.tokens + g.tokens,
                                 totalCost: cost, avgCostPerRequest: requests > 0 ? cost / Double(requests) : 0,
                                 successRate: UsageStore.successRate(t.successes + g.successes, of: requests),
-                                performance: performance)
+                                performance: performance, cache: cache)
         }
         return rows.sorted { $0.totalCost != $1.totalCost ? $0.totalCost > $1.totalCost : $0.model < $1.model }
     }

@@ -15,6 +15,7 @@
 		077255E3AF031CC45AF44CF5 /* TrendMetric.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C0E4252490271CB6F39763E /* TrendMetric.swift */; };
 		0A4FC812F038064AC865483F /* UsageStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E40A0978CC32ECC113BABC14 /* UsageStore.swift */; };
 		0B19B9974606BC0D5196F279 /* DirListCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BC51416C9BC4ED6869BC931 /* DirListCache.swift */; };
+		0BFD53AD6EDEAEA947F25D38 /* StatsCacheHitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0962216775B3A13E48FADC7D /* StatsCacheHitTests.swift */; };
 		0D2D6BCEB61795816CB0ECB5 /* UsageStore+Stats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01F1FDC6BBE159EDE1874262 /* UsageStore+Stats.swift */; };
 		0D56DE130F92E81DAC397904 /* CodexRateLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = D251B8061DDAC1139500D598 /* CodexRateLimits.swift */; };
 		0DB32A66B84D5E260ECB71C5 /* brand-grok.png in Resources */ = {isa = PBXBuildFile; fileRef = 3B12A88A474853068E9E3317 /* brand-grok.png */; };
@@ -349,6 +350,7 @@
 		06B51CCF10A133C711AD635E /* EmbedSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbedSettings.swift; sourceTree = "<group>"; };
 		06F920755A53E1290F9C2A48 /* QuotaWarningTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaWarningTests.swift; sourceTree = "<group>"; };
 		0751B47782E40406D6F829EF /* UsageStore+FirstDate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UsageStore+FirstDate.swift"; sourceTree = "<group>"; };
+		0962216775B3A13E48FADC7D /* StatsCacheHitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsCacheHitTests.swift; sourceTree = "<group>"; };
 		09D1E9749B8E07DB4B72929A /* brand-opencode.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-opencode.png"; sourceTree = "<group>"; };
 		0B3372DE2E6C93488DFDC23B /* ModelPricing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPricing.swift; sourceTree = "<group>"; };
 		0C0E4252490271CB6F39763E /* TrendMetric.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrendMetric.swift; sourceTree = "<group>"; };
@@ -656,6 +658,7 @@
 				58B7579031ABBBFE04A53F94 /* SessionOverlayTests.swift */,
 				B4868C2EDF338F47A9220AA7 /* SessionProviderNameTests.swift */,
 				62B40B5B2F36EAA5046A0266 /* SessionTimingTests.swift */,
+				0962216775B3A13E48FADC7D /* StatsCacheHitTests.swift */,
 				DA08C33B5F223D420F140905 /* StatsPerformanceTests.swift */,
 				64A17EA95052E02B82E244B1 /* StatsRealTotalTokensTests.swift */,
 				3B0A19B0E75AF7C4A2A7B928 /* SyncCursorCompatTests.swift */,
@@ -1253,6 +1256,7 @@
 				2BC7409EA841329A99965A23 /* SessionProviderNameTests.swift in Sources */,
 				6579BB9CCF294E30290F6B22 /* SessionTiming.swift in Sources */,
 				B92DC53A6B5E710778F7BE80 /* SessionTimingTests.swift in Sources */,
+				0BFD53AD6EDEAEA947F25D38 /* StatsCacheHitTests.swift in Sources */,
 				686043A7B00DB10720709364 /* StatsPerformanceTests.swift in Sources */,
 				FF91707FE4E3429561D9A895 /* StatsRealTotalTokensTests.swift in Sources */,
 				A99CCBF14FF6DCD2F03D296C /* SyncCursorCompatTests.swift in Sources */,

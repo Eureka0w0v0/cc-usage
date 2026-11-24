@@ -230,6 +230,12 @@ public final class UsageStore: @unchecked Sendable {
         "((\(freshInput(db, alias))) + \(alias).output_tokens"
             + " + \(alias).cache_creation_tokens + \(alias).cache_read_tokens)"
     }
+    /// 统计表「命中率」的两列（上游 v4.0.40 a9b43b892）：缓存命中之和、可缓存输入之和（新增输入 + 缓存写入 + 缓存命中，
+    /// 与指标卡同口径）。明细和 rollup 两侧都用，列序固定：命中在前、可缓存在后。
+    func cacheSums(_ db: OpaquePointer, _ alias: String) -> String {
+        "COALESCE(SUM(\(alias).cache_read_tokens), 0) AS cache_read, "
+            + "COALESCE(SUM((\(freshInput(db, alias))) + \(alias).cache_creation_tokens + \(alias).cache_read_tokens), 0) AS cacheable"
+    }
     /// 成本（明细表侧）：库里已有正成本优先，未定价行按内置表现场补算(见 ModelPricing)。
     /// 用户在 cc-switch 里改过的价永远优先，绝不被内置表覆盖。
     func costL(_ db: OpaquePointer) -> String {

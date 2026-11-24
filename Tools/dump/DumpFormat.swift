@@ -22,14 +22,21 @@ enum DumpFormat {
             + " ft=\(opt(p.firstTokenMedianMs)) eft=\(opt(p.estFirstTokenMedianMs))"
     }
 
+    /// 命中率的分子分母（v2.7.0 起）。和旧版对拍时先把这一段去掉再比。
+    static func cache(_ c: CacheTotals) -> String {
+        " cr=\(c.readTokens) ca=\(c.cacheableInputTokens)"
+    }
+
     static func provider(_ r: ProviderStatRow) -> String {
         "\(r.providerId)|\(r.appType)|\(r.providerName) n=\(r.requestCount) tok=\(r.totalTokens)"
             + " cost=\(num(r.totalCost)) rate=\(num(r.successRate)) lat=\(r.avgLatencyMs) \(performance(r.performance))"
+            + cache(r.cache)
     }
 
     static func model(_ r: ModelStatRow) -> String {
         "\(r.model) n=\(r.requestCount) tok=\(r.totalTokens) cost=\(num(r.totalCost))"
             + " avg=\(num(r.avgCostPerRequest)) rate=\(num(r.successRate)) \(performance(r.performance))"
+            + cache(r.cache)
     }
 
     static func log(_ r: RequestLogRow) -> String {

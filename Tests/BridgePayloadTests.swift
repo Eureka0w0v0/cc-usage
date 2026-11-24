@@ -26,6 +26,8 @@ final class BridgePayloadTests: XCTestCase {
         "speedOutputTokens", "speedGenerationMs", "estSpeedOutputTokens", "estSpeedDurationMs",
         "firstTokenMedianMs", "estFirstTokenMedianMs",
     ]
+    /// 「命中率」一列的分子分母（上游 v4.0.40）：缺了前端不报错，整列显示「—」。
+    private static let cacheKeys: Set<String> = ["cacheReadTokens", "cacheableInputTokens"]
 
     /// freshInputTokens 必填（上游 v4.0.38 起前端直接读它，缺了新鲜输入一列算出 NaN）。
     /// 负责杀的变异体：没写进字典 / 写错了值。
@@ -59,9 +61,13 @@ final class BridgePayloadTests: XCTestCase {
         var row = ProviderStatRow(providerId: "p", appType: "claude", providerName: "P", requestCount: 1, totalTokens: 2,
                                   totalCost: 1.5, successRate: 99.5, avgLatencyMs: 3)
         row.performance.firstTokenMedianMs = 4
+        row.cache = CacheTotals(readTokens: 5, cacheableInputTokens: 8)
         let d = BridgePayload.providerStat(row)
-        XCTAssertEqual(keys(d), Self.performanceKeys.union(["providerId", "appType", "providerName", "requestCount",
-                                                            "totalTokens", "totalCost", "successRate", "avgLatencyMs"]))
+        XCTAssertEqual(keys(d), Self.performanceKeys.union(Self.cacheKeys).union([
+            "providerId", "appType", "providerName", "requestCount", "totalTokens", "totalCost", "successRate",
+            "avgLatencyMs"]))
+        XCTAssertEqual(d["cacheReadTokens"] as? Int64, 5)
+        XCTAssertEqual(d["cacheableInputTokens"] as? Int64, 8)
         XCTAssertEqual(d["totalCost"] as? String, "1.500000", "金额是 6 位小数的字符串")
         XCTAssertEqual(d["firstTokenMedianMs"] as? Int64, 4)
         XCTAssertTrue(d["estFirstTokenMedianMs"] is NSNull, "中位数缺失时是 null，不是没有这个键")
@@ -69,11 +75,14 @@ final class BridgePayloadTests: XCTestCase {
 
     /// 负责杀的变异体：ModelStats 漏 successRate（模型页签整页白屏，代码注释记过）。
     func testModelStatKeysIncludeSuccessRate() {
-        let row = ModelStatRow(model: "m", requestCount: 1, totalTokens: 2, totalCost: 1.5, avgCostPerRequest: 0.25,
+        var row = ModelStatRow(model: "m", requestCount: 1, totalTokens: 2, totalCost: 1.5, avgCostPerRequest: 0.25,
                                successRate: 98)
+        row.cache = CacheTotals(readTokens: 6, cacheableInputTokens: 9)
         let d = BridgePayload.modelStat(row)
-        XCTAssertEqual(keys(d), Self.performanceKeys.union(["model", "requestCount", "totalTokens", "totalCost",
-                                                            "avgCostPerRequest", "successRate"]))
+        XCTAssertEqual(keys(d), Self.performanceKeys.union(Self.cacheKeys).union([
+            "model", "requestCount", "totalTokens", "totalCost", "avgCostPerRequest", "successRate"]))
+        XCTAssertEqual(d["cacheReadTokens"] as? Int64, 6)
+        XCTAssertEqual(d["cacheableInputTokens"] as? Int64, 9)
         XCTAssertEqual(d["successRate"] as? Double, 98)
         XCTAssertEqual(d["avgCostPerRequest"] as? String, "0.250000")
     }
