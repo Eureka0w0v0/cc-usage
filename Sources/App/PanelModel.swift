@@ -152,7 +152,7 @@ final class PanelModel: ObservableObject {
         reload()
         restartTimer()
         if mbAnyQuotaOn { refreshQuotaNow() }   // 启动时若已开启额度码片，立即取一次
-        if mbAppChips.hasQuotaChip(.agy) { refreshAntigravityNow() }
+        if mbAppChips.hasQuotaChip(.agy) { refreshAntigravityNow(interactive: false) }
         updater.start()
         // 状态项可见性巡检：真被挤掉后 2s 内按实测空位一步压回；全屏/锁屏等遮蔽不动宽度
         observeMenuBarConcealment()
@@ -189,16 +189,17 @@ final class PanelModel: ObservableObject {
         claudeQuotaProblem = read.problem
     }
 
-    /// 联网取 Antigravity 官方额度（30s actor 内节流）。设置面板展开或勾选时触发。
+    /// 取 Antigravity 官方额度（跑 agy 的 `/usage`，结果在 AntigravityQuota 里短时复用）。`interactive`：用户展开设置分组、
+    /// 勾选码片时为 true（结果只复用 20 秒）；菜单栏定时刷新为 false（复用 5 分钟）。拿到 nil（睡着、超时）时保留上次的数。
     private var antigravityFetching = false
-    func refreshAntigravityNow() {
+    func refreshAntigravityNow(interactive: Bool) {
         guard !antigravityFetching else { return }
         antigravityFetching = true
         Task { [weak self] in
-            let tiers = await AntigravityQuota.shared.latest()
+            let tiers = await AntigravityQuota.shared.latest(interactive: interactive)
             await MainActor.run {
                 guard let self else { return }
-                self.quota[.agy] = tiers.map(QuotaReading.init)
+                if let tiers { self.quota[.agy] = tiers.map(QuotaReading.init) }
                 self.antigravityFetching = false
             }
         }
@@ -256,10 +257,10 @@ final class PanelModel: ObservableObject {
                 self.mbAppSummaries = data.appSummaries
                 self.quota[.codex] = out.codexWindows
                 self.error = nil
-                // Antigravity 走联网查询（OAuth + Google API），独立 Task 不阻塞 reload；
-                // 有勾选或设置面板需要列表时才发起。
+                // Antigravity 跑 agy 的 `/usage`（七八秒），独立 Task 不阻塞 reload；有勾选时才发起，
+                // 结果在 AntigravityQuota 里复用 5 分钟，定时刷新不会每轮都起 agy。
                 if self.mbAppChips.hasQuotaChip(.agy) {
-                    self.refreshAntigravityNow()
+                    self.refreshAntigravityNow(interactive: false)
                 }
                 self.reloadWidgetsThrottled()
                 // 官方额度：仅当有额度码片开启时才查（默认关 → 不读凭据、不联网）。

@@ -61,7 +61,7 @@ private struct AppSettingsGroup: View {
             guard on else { return }
             switch app {
             case .codex: model.reload()                    // 展开即补一轮，不必干等下一个 tick 才出勾选项
-            case .agy: model.refreshAntigravityNow()       // 展开分组即联网拉取额度档位
+            case .agy: model.refreshAntigravityNow(interactive: true)   // 展开分组即查一次额度档位（跑 agy）
             default: break
             }
         }

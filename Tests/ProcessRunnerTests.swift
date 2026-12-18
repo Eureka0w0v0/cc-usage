@@ -80,4 +80,57 @@ final class ProcessRunnerTests: XCTestCase {
         let out = try XCTUnwrap(sh(#"printf '%s' "$HOME""#))
         XCTAssertEqual(String(decoding: out.stdout, as: UTF8.self), ProcessInfo.processInfo.environment["HOME"])
     }
+
+    // MARK: - 在自己的进程组里跑（agy /usage 用；照上游 process_wrap 的 ProcessGroup::leader + 超时 killpg）
+
+    private func groupRun(_ script: String, timeout: TimeInterval = 10, environment: [String: String] = [:],
+                          directory: URL? = nil) -> ProcessRunner.GroupRun {
+        ProcessRunner.runInOwnGroup(shell, ["-c", script], environment: environment, currentDirectory: directory,
+                                    timeout: timeout)
+    }
+
+    /// 正常跑完：退出码、标准输出；只用给的环境，在给的目录里跑。
+    func testOwnGroupRunReturnsStatusOutputAndUsesEnvironment() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ccusage-grp-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let run = groupRun(#"printf '%s|%s|%s' "$FOO" "${HOME-unset}" "$(basename "$(pwd)")"; exit 3"#,
+                           environment: ["FOO": "bar"], directory: dir)
+        guard case .finished(let out) = run else { return XCTFail("应当跑完：\(run)") }
+        XCTAssertEqual(out.status, 3)
+        XCTAssertEqual(String(decoding: out.stdout, as: UTF8.self), "bar|unset|\(dir.lastPathComponent)")
+    }
+
+    /// 超时：整个进程组都要杀掉，包括它在后台留下的孙进程（agy 自己起的子进程不能留着）。
+    /// 负责杀的变异体：只杀直接子进程（孙进程还在）/ 超时报成正常结束 / 等满孙进程才返回。
+    func testOwnGroupTimeoutKillsTheWholeGroup() throws {
+        let pidFile = (NSTemporaryDirectory() as NSString).appendingPathComponent("ccusage-grp-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(atPath: pidFile) }
+        let start = Date()
+        let run = groupRun("sleep 30 & echo $! > \(pidFile); trap '' TERM; sleep 30", timeout: 0.5)
+        XCTAssertEqual(run, .timedOut)
+        XCTAssertLessThan(Date().timeIntervalSince(start), limit)
+        let pid = try XCTUnwrap(Int32(String(contentsOfFile: pidFile, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)))
+        var gone = false
+        for _ in 0..<50 where !gone {
+            gone = kill(pid, 0) == -1
+            if !gone { Thread.sleep(forTimeInterval: 0.05) }
+        }
+        XCTAssertTrue(gone, "后台的孙进程也要没了")
+    }
+
+    /// 起不来（文件不存在、不可执行）单独报，和超时分开（上游一个是查询失败、一个是瞬时）。
+    func testOwnGroupLaunchFailureIsReported() {
+        XCTAssertEqual(ProcessRunner.runInOwnGroup(URL(fileURLWithPath: "/nonexistent/agy"), [], environment: [:],
+                                                   currentDirectory: nil, timeout: 5), .failedToStart)
+    }
+
+    /// 孙进程还拿着管道、直接子进程已经退出：照样按时返回，不等孙进程。
+    func testOwnGroupDoesNotWaitForAGrandchildHoldingThePipe() {
+        let start = Date()
+        let run = groupRun("sleep 30 & printf done", timeout: 20)
+        XCTAssertEqual(run, .finished(ProcessRunner.Output(status: 0, stdout: Data("done".utf8))))
+        XCTAssertLessThan(Date().timeIntervalSince(start), limit)
+    }
 }
