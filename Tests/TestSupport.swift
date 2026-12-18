@@ -256,6 +256,16 @@ enum ClaudeLog {
         return #"{"parentUuid":"\#(uuid(parent))","type":"assistant","uuid":"\#(uuid(n))","message":{"id":"\#(msg)","model":"\#(model)","content":[{"type":"\#(firstType)","thinking":""}],"usage":{"input_tokens":10,"output_tokens":\#(output),"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"stop_reason":\#(stop)},"thinkingDurationMs":\#(durationMs),"apiBlockIndex":0,"timestamp":"\#(ts)","sessionId":"session-t"}"#
     }
 
+    /// 新版 Claude Code 每发一次 API 请求写的一行（不在对话链上，没有 uuid），同上游 api_request_line。
+    static func apiRequest(_ id: String, _ ts: String) -> String {
+        #"{"type":"api-request","sessionId":"session-t","id":"\#(id)","timestamp":"\#(ts)","querySource":"sdk","requestDigest":"digest-same"}"#
+    }
+
+    /// 给回复块加上指向那次 API 请求的 requestRef（同上游 with_request_ref：插在第一个 `{` 后面）。
+    static func withRequestRef(_ block: String, _ requestId: String) -> String {
+        #"{"requestRef":"\#(requestId)","#  + block.dropFirst()
+    }
+
     /// 不带 uuid 也不带用量的大行（形如带图片的 api-request-blob），用来把起点行推出回看窗口。
     static func padding(bytes: Int) -> String {
         #"{"type":"api-request-blob","blob":"\#(String(repeating: "x", count: bytes))"}"#

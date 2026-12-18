@@ -13,8 +13,16 @@ final class JSONLChainScanTests: XCTestCase {
     }
 
     private func fields(_ uuid: String? = nil, parent: String? = nil, timestamp: String? = nil,
-                        type: String? = nil) -> JSONLScan.ChainScan {
-        .fields(Fields(uuid: uuid, parentUuid: parent, timestamp: timestamp, type: type))
+                        type: String? = nil, id: String? = nil) -> JSONLScan.ChainScan {
+        .fields(Fields(uuid: uuid, parentUuid: parent, timestamp: timestamp, type: type, id: id))
+    }
+
+    /// 新版 Claude Code 的 api-request 行（不在对话链上、没有 uuid）：顶层的 id 和 timestamp 也要快扫出来，
+    /// 回复的 requestRef 指向它（上游 record_api_request）。params 里同名的 id 不算。
+    /// 杀变异体：不取顶层 id / 取到嵌套对象里的 id。
+    func testAPIRequestLineYieldsItsTopLevelID() {
+        let line = #"{"type":"api-request","sessionId":"s","id":"req-9","timestamp":"2026-12-07T05:06:10.234Z","params":{"messages":[{"id":"inner"}],"id":"nested"},"querySource":"sdk"}"#
+        XCTAssertEqual(scan(line), fields(timestamp: "2026-12-07T05:06:10.234Z", type: "api-request", id: "req-9"))
     }
 
     /// 真实形状的工具结果行：嵌套对象、数组、字符串里到处是同名键、花括号、方括号和转义引号，只取顶层的。
@@ -107,7 +115,7 @@ final class JSONLChainScanTests: XCTestCase {
         var fast = 0
         for _ in 0..<3000 {
             var d: [String: Any] = [:]
-            for key in ["uuid", "parentUuid", "timestamp", "type", "message", "toolUseResult"] where next(3) > 0 {
+            for key in ["uuid", "parentUuid", "timestamp", "type", "id", "message", "toolUseResult"] where next(3) > 0 {
                 switch next(4) {
                 case 0, 1: d[key] = ["u-\(next(99))", "user", "attachment", "2026-06-07T13:00:00.000Z"][next(4)]
                 default: d[key] = randomValue(0)
@@ -117,7 +125,8 @@ final class JSONLChainScanTests: XCTestCase {
             let line = String(decoding: data, as: UTF8.self)
             let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? NSDictionary)
             let expected = Fields(uuid: obj["uuid"] as? String, parentUuid: obj["parentUuid"] as? String,
-                                  timestamp: obj["timestamp"] as? String, type: obj["type"] as? String)
+                                  timestamp: obj["timestamp"] as? String, type: obj["type"] as? String,
+                                  id: obj["id"] as? String)
             if case .fields(let got) = scan(line) {
                 fast += 1
                 XCTAssertEqual(got, expected, line)

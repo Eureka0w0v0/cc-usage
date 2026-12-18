@@ -8,6 +8,9 @@ enum JSONLScan {
     /// 对话链节点的必要标记：只有带顶层 uuid 的行才进对话链（估请求起点用，见 ClaudeTimingTracker）。
     /// api-request-blob 之类不带它的大行（本机实测约占日志两成字节）就不必解析。
     static let uuidMarker = Data(#""uuid""#.utf8)
+    /// 新版 Claude Code 每发一次 API 请求写的那行（`"type":"api-request"`）：不在对话链上、没有 uuid，
+    /// 但回复的 requestRef 指向它，估请求起点要用它发出的时刻（见 ClaudeTimingTracker）。
+    static let apiRequestMarker = Data(#""api-request""#.utf8)
 
     static func hasUsageMarker(_ p: UnsafeRawPointer, _ len: Int) -> Bool {
         contains(usageMarker, p, len)
@@ -15,6 +18,10 @@ enum JSONLScan {
 
     static func hasUUIDMarker(_ p: UnsafeRawPointer, _ len: Int) -> Bool {
         contains(uuidMarker, p, len)
+    }
+
+    static func hasAPIRequestMarker(_ p: UnsafeRawPointer, _ len: Int) -> Bool {
+        contains(apiRequestMarker, p, len)
     }
 
     private static func contains(_ marker: Data, _ p: UnsafeRawPointer, _ len: Int) -> Bool {
@@ -42,12 +49,13 @@ enum JSONLScan {
 //   * 结构不完整（半行）、顶层不是对象、对象后面还有别的字符。
 // 本机全部会话日志里的对话链行（约 3GB）与整行解析逐行对拍零差异，快 35 倍（2026-10-16）。
 extension JSONLScan {
-    /// 对话链只用得到的四个顶层字段。值不是字符串时为 nil（上游 as_str 取不到，等于没有这个字段）。
+    /// 对话链只用得到的四个顶层字段，外加 api-request 行的 id。值不是字符串时为 nil（上游 as_str 取不到，等于没有这个字段）。
     struct ChainFields: Equatable {
         var uuid: String?
         var parentUuid: String?
         var timestamp: String?
         var type: String?
+        var id: String?
     }
 
     enum ChainScan: Equatable {
@@ -93,6 +101,7 @@ extension JSONLScan {
             case .parentUuid?: fields.parentUuid = value
             case .timestamp?: fields.timestamp = value
             case .type?: fields.type = value
+            case .id?: fields.id = value
             case nil: break
             }
 
@@ -108,7 +117,7 @@ extension JSONLScan {
     }
 
     private enum ChainKey {
-        case uuid, parentUuid, timestamp, type
+        case uuid, parentUuid, timestamp, type, id
 
         init?(_ p: UnsafePointer<UInt8>, _ n: Int) {
             func equals(_ s: StaticString) -> Bool {
@@ -118,6 +127,7 @@ extension JSONLScan {
             else if equals("parentUuid") { self = .parentUuid }
             else if equals("timestamp") { self = .timestamp }
             else if equals("type") { self = .type }
+            else if equals("id") { self = .id }
             else { return nil }
         }
     }

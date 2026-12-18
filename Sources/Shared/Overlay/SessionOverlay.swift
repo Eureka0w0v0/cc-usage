@@ -278,8 +278,10 @@ public final class SessionOverlay: PendingUsageSource {
         let (startBytes, skipLines) = startPoint(dbState, fileSize: st.size)
         // 回看窗口:db 游标前最多 256KB,只建对话链和回复计时、不计用量(对齐 read_chain_seed)。
         // 旧行号游标(A/B 态)的首读从文件头开始,被跳过的行上游只数不解析,这里同样不回看。
+        // 追踪器记住这个起点:起点行在 256KB 外的,估计时从这里往前 1MB 再找一次(上游 start_byte)。
         return ReadPlan(startBytes: startBytes, linesRead: 0, skipLines: skipLines,
-                        seedLen: min(startBytes, SessionTiming.chainSeedBytes), tracker: ClaudeTimingTracker())
+                        seedLen: min(startBytes, SessionTiming.chainSeedBytes),
+                        tracker: ClaudeTimingTracker(seedOrigin: startBytes))
     }
 
     /// 从 offset 读到文件尾。打开、定位或读取失败返回 nil:进度不动,下个 tick 从同一位置重试——定位失败
@@ -332,12 +334,12 @@ public final class SessionOverlay: PendingUsageSource {
                 consumeLineLocked(lineBase, lineLen, path: path, tracker: &plan.tracker, seen: &seen)
             }
         }
-        applyTimingLocked(plan.tracker, seen)
+        applyTimingLocked(&plan.tracker, seen, path: path)
         return consumedBytes
     }
 
-    /// 一行:带 "usage" 的(计费)整行解析、记进对话链、入账;只带 "uuid" 的(对话链)快扫顶层四个字段,
-    /// 见 recordChainLine;两样都不带的不解析。
+    /// 一行:带 "usage" 的(计费)整行解析、记进对话链、入账;带 "uuid" 的(对话链)或 api-request 行快扫顶层字段,
+    /// 见 recordChainLine;都不带的不解析。
     private func consumeLineLocked(_ p: UnsafeRawPointer, _ len: Int, path: String,
                                    tracker: inout ClaudeTimingTracker, seen: inout [String: Bool]) {
         guard JSONLScan.hasUsageMarker(p, len) else {
@@ -351,10 +353,22 @@ public final class SessionOverlay: PendingUsageSource {
         }
     }
 
-    /// 回看窗口里的行只记对话链和回复计时（对齐 read_chain_seed）。窗口不是从文件头开始时第一段多半是半行，
-    /// 丢掉；最后一段是读取起点前的那一行之后的部分（起点在行边界上时为空）。
+    /// 回看窗口里的行只记对话链和回复计时（对齐 read_chain_seed）。
     private static func feedLookBehind(_ base: UnsafeRawPointer, count: Int, startsMidFile: Bool,
                                        into tracker: inout ClaudeTimingTracker) {
+        forEachWindowLine(base, count: count, startsMidFile: startsMidFile) { lineBase, lineLen in
+            guard JSONLScan.hasUsageMarker(lineBase, lineLen) else {
+                recordChainLine(lineBase, lineLen, into: &tracker)
+                return
+            }
+            if let obj = JSONLScan.object(lineBase, lineLen) { tracker.record(obj) }
+        }
+    }
+
+    /// 回看窗口逐行：窗口不是从文件头开始时第一段多半是半行，丢掉；最后一段是读取起点前的那一行之后的部分
+    /// （起点在行边界上时为空）。
+    private static func forEachWindowLine(_ base: UnsafeRawPointer, count: Int, startsMidFile: Bool,
+                                          _ body: (UnsafeRawPointer, Int) -> Void) {
         var off = 0
         if startsMidFile {
             guard let nl = memchr(base, 0x0A, count) else { return }
@@ -365,35 +379,67 @@ public final class SessionOverlay: PendingUsageSource {
             let lineLen = memchr(lineBase, 0x0A, count - off).map { UnsafeRawPointer($0) - lineBase } ?? (count - off)
             off += lineLen + 1
             guard lineLen > 0 else { continue }
-            guard JSONLScan.hasUsageMarker(lineBase, lineLen) else {
-                recordChainLine(lineBase, lineLen, into: &tracker)
-                continue
-            }
-            if let obj = JSONLScan.object(lineBase, lineLen) { tracker.record(obj) }
+            body(lineBase, lineLen)
         }
     }
 
-    /// 不带用量的行只为建对话链：带 uuid 的先快扫顶层四个字段（JSONLScan.chainFields），快扫不了的
-    /// （有转义、assistant 行、结构不完整）再整行解析——结果与整行解析完全一致，只是省掉大行的解析开销。
+    /// 不带用量的行只为建对话链和 api-request 记录：带 uuid 的、api-request 行先快扫顶层字段（JSONLScan.chainFields），
+    /// 快扫不了的（有转义、assistant 行、结构不完整）再整行解析——结果与整行解析完全一致，只是省掉大行的解析开销。
     private static func recordChainLine(_ p: UnsafeRawPointer, _ len: Int,
                                         into tracker: inout ClaudeTimingTracker) {
-        guard JSONLScan.hasUUIDMarker(p, len) else { return }
-        switch JSONLScan.chainFields(p, len) {
-        case .fields(let fields):
-            tracker.record(fields)
-        case .needsFullParse:
-            if let obj = JSONLScan.object(p, len) { tracker.record(obj) }
+        switch chainLine(p, len) {
+        case .fields(let fields)?: tracker.record(fields)
+        case .object(let obj)?: tracker.record(obj)
+        case nil: break
         }
+    }
+
+    private enum ChainLine {
+        case fields(JSONLScan.ChainFields)
+        case object(NSDictionary)
+    }
+
+    private static func chainLine(_ p: UnsafeRawPointer, _ len: Int) -> ChainLine? {
+        guard JSONLScan.hasUUIDMarker(p, len) || JSONLScan.hasAPIRequestMarker(p, len) else { return nil }
+        switch JSONLScan.chainFields(p, len) {
+        case .fields(let fields): return .fields(fields)
+        case .needsFullParse: return JSONLScan.object(p, len).map(ChainLine.object)
+        }
+    }
+
+    /// 读取起点往前 1MB 的对话链和 api-request（上游 cd3ed0377 的 wider_seed：只记这两样，不记回复计时）。
+    /// 读不出来给空的：只是少估几条耗时。
+    private static func widerChainIndex(path: String, origin: Int64) -> ClaudeChainIndex {
+        var index = ClaudeChainIndex()
+        let len = min(origin, SessionTiming.maxChainSeedBytes)
+        guard len > 0, let data = try? OverlayFileIO.read(path, from: origin - len, count: Int(len)) else { return index }
+        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            guard let base = raw.baseAddress else { return }
+            forEachWindowLine(base, count: raw.count, startsMidFile: origin > len) { lineBase, lineLen in
+                if JSONLScan.hasUsageMarker(lineBase, lineLen) {
+                    if let obj = JSONLScan.object(lineBase, lineLen) { index.record(obj) }
+                    return
+                }
+                switch chainLine(lineBase, lineLen) {
+                case .fields(let fields)?: index.record(fields)
+                case .object(let obj)?: index.record(obj)
+                case nil: break
+                }
+            }
+        }
+        return index
     }
 
     /// 这一段读到的回复各按上游规则估一次计时，并进它们的行（refresh_session_log_entry_on_conn 的合并规则，
     /// 见 SessionTiming.merged）。行可能是这一段新建的，也可能是前几段留下、这一段又读到了它后面的块。
-    private func applyTimingLocked(_ tracker: ClaudeTimingTracker, _ seen: [String: Bool]) {
+    private func applyTimingLocked(_ tracker: inout ClaudeTimingTracker, _ seen: [String: Bool], path: String) {
+        let origin = tracker.seedOrigin
         for (messageId, hasStop) in seen {
             let requestId = ClaudeUsage.requestId(messageId)
             guard var row = rows[requestId] else { continue }
-            let merged = SessionTiming.merged(latencyMs: row.latencyMs, firstTokenMs: row.firstTokenMs,
-                                              with: tracker.estimate(messageId: messageId, hasStopReason: hasStop))
+            let estimate = tracker.estimate(messageId: messageId, hasStopReason: hasStop,
+                                            widerSeed: { Self.widerChainIndex(path: path, origin: origin) })
+            let merged = SessionTiming.merged(latencyMs: row.latencyMs, firstTokenMs: row.firstTokenMs, with: estimate)
             row.latencyMs = merged.latencyMs
             row.firstTokenMs = merged.firstTokenMs
             rows[requestId] = row

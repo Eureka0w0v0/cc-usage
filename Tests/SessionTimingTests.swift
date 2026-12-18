@@ -188,6 +188,103 @@ final class SessionTimingTests: XCTestCase {
         XCTAssertEqual(rows()["session:msg_u"]?.latencyMs, 4_000)
     }
 
+    /// Claude Code 第一次请求挂住、原样重发时：起点改从回复 requestRef 指向的那行 api-request 发出的时刻算（比链上
+    /// 起点晚时）；对不上的、指向更早请求的，按链上起点算（上游 9967927cb 的 test_latency_starts_at_the_request_that_
+    /// produced_the_reply，日志与断言值相同）。
+    /// 杀变异体：不认 requestRef（msg_retry 算成 905000）/ 取两者较早的（msg_plain 4000、msg_retry 905000）/
+    /// requestRef 对不上就不估（msg_unknown_ref 0）/ 首字仍从链上起点算（msg_retry 首字 901000）。
+    func testLatencyStartsAtTheRequestThatProducedTheReply() throws {
+        try write([
+            chain("user", 1, parent: nil, "2026-06-07T13:00:00.000Z"),
+            ClaudeLog.apiRequest("req-1", "2026-06-07T13:00:00.010Z"),
+            ClaudeLog.apiRequest("req-2", "2026-06-07T13:15:00.000Z"),
+            ClaudeLog.withRequestRef(thinking("msg_retry", 2, parent: 1, "2026-06-07T13:15:04.000Z", durationMs: 3_000,
+                                              finished: false), "req-2"),
+            ClaudeLog.withRequestRef(block("msg_retry", 3, parent: 2, index: 1, "2026-06-07T13:15:05.000Z"), "req-2"),
+            chain("user", 4, parent: 3, "2026-06-07T13:16:00.000Z"),
+            ClaudeLog.apiRequest("req-3", "2026-06-07T13:16:00.020Z"),
+            ClaudeLog.withRequestRef(block("msg_plain", 5, parent: 4, index: 0, "2026-06-07T13:16:04.000Z"), "req-3"),
+            chain("user", 6, parent: 5, "2026-06-07T13:17:00.000Z"),
+            ClaudeLog.withRequestRef(block("msg_unknown_ref", 7, parent: 6, index: 0, "2026-06-07T13:17:03.000Z"),
+                                     "req-missing"),
+            chain("user", 8, parent: 7, "2026-06-07T13:18:00.000Z"),
+            ClaudeLog.withRequestRef(block("msg_stale_ref", 9, parent: 8, index: 0, "2026-06-07T13:18:06.000Z"), "req-1"),
+        ])
+        let r = rows()
+        XCTAssertEqual(r["session:msg_retry"]?.latencyMs, 5_000)
+        XCTAssertEqual(r["session:msg_retry"]?.firstTokenMs, 1_000)
+        XCTAssertEqual(r["session:msg_plain"]?.latencyMs, 3_980)
+        XCTAssertEqual(r["session:msg_unknown_ref"]?.latencyMs, 3_000)
+        XCTAssertEqual(r["session:msg_stale_ref"]?.latencyMs, 6_000)
+    }
+
+    /// 重发记录在 db 游标前（上一轮 cc-switch 读走了），回复结束时才整条写出：回看窗口里的 api-request 行同样要记
+    /// （上游 test_resent_request_is_found_before_the_cursor）。
+    /// 杀变异体：回看窗口不记 api-request（算成 607000）/ api-request 行没有 uuid 就整行跳过。
+    func testResentRequestIsFoundBeforeTheCursor() throws {
+        let before = [
+            chain("user", 1, parent: nil, "2026-06-07T13:00:00.000Z"),
+            ClaudeLog.apiRequest("req-1", "2026-06-07T13:00:00.010Z"),
+            ClaudeLog.apiRequest("req-2", "2026-06-07T13:10:00.000Z"),
+        ]
+        try write(before + [ClaudeLog.withRequestRef(block("msg_t", 2, parent: 1, index: 0, "2026-06-07T13:10:07.000Z"),
+                                                     "req-2")])
+        try setByteCursor(bytes(before))
+        XCTAssertEqual(rows()["session:msg_t"]?.latencyMs, 7_000)
+    }
+
+    /// 起点行前面夹着一长串大附件：256KB 回看找不到起点时，从 db 游标往前 1MB 再找一次（上游 cd3ed0377 的
+    /// test_long_attachment_chain_has_same_timing_after_incremental_sync，附件大小、时间戳、断言值相同）。
+    /// 250KB 在正常窗口里就找得到；260、350KB 要靠 1MB 重找；1100KB 超出 1MB，照旧不估。
+    /// 杀变异体：不重找（260、350 估不出来）/ 重找窗口没限 1MB（1100 也估出来）/ 重找时把回复计时也重记一遍。
+    func testLongAttachmentChainIsFoundWithAWiderLookBehind() throws {
+        let cases = [(250, true), (260, true), (350, true), (1_100, false)]
+        for (kib, _) in cases {
+            let pad = String(repeating: "x", count: kib * 1024 / 16)
+            var prefix = [#"{"type":"attachment","content":"\#(String(repeating: "x", count: 32 * 1024))"}"#,
+                          chain("user", 1, parent: nil, "2026-11-23T22:53:48.882Z")]
+            for n in 2...17 {
+                prefix.append(#"{"content":"\#(pad)","# + chain("attachment", n, parent: n - 1, "2026-11-23T22:53:48.900Z").dropFirst())
+            }
+            let name = "long-\(kib).jsonl", msg = "msg_long_\(kib)"
+            try write(prefix + [
+                thinking(msg, 30, parent: 17, "2026-11-23T23:05:11.452Z", durationMs: 679_875),
+                block(msg, 31, parent: 30, index: 1, "2026-11-23T23:05:12.673Z"),
+                block(msg, 32, parent: 31, index: 2, "2026-11-23T23:05:13.102Z"),
+            ], to: name)
+            try setByteCursor(bytes(prefix), for: name)
+        }
+        let r = rows()
+        for (kib, shouldMatch) in cases {
+            let row = r["session:msg_long_\(kib)"]
+            XCTAssertEqual(row?.latencyMs, shouldMatch ? 684_220 : 0, "\(kib) KiB")
+            XCTAssertEqual(row?.firstTokenMs, shouldMatch ? 2_695 : nil, "\(kib) KiB")
+        }
+    }
+
+    /// 叠加层自己续读了几轮之后回复才到：重找的 1MB 窗口仍从 db 游标往前数（同上游每次从游标导入时的 start_byte），
+    /// 不是从叠加层自己的进度往前数。
+    /// 杀变异体：重找窗口从叠加层的进度往前数（中间续读的那段把起点挤出窗口）/ 续读后忘了 db 游标位置、不再重找。
+    func testWiderLookBehindCountsFromTheDBCursorAfterOwnProgress() throws {
+        let pad = String(repeating: "x", count: 350 * 1024 / 16)
+        var prefix = [chain("user", 1, parent: nil, "2026-11-23T22:53:48.882Z")]
+        for n in 2...17 {
+            prefix.append(#"{"content":"\#(pad)","# + chain("attachment", n, parent: n - 1, "2026-11-23T22:53:48.900Z").dropFirst())
+        }
+        try write(prefix)
+        try setByteCursor(bytes(prefix))
+        XCTAssertTrue(rows().isEmpty)
+        // 叠加层续读一轮，进度往后挪 800KB：从这里往前数 1MB 就够不着起点了，从 db 游标往前数才够得着
+        try append([ClaudeLog.padding(bytes: 800 * 1024)])
+        XCTAssertTrue(rows().isEmpty)
+        try append([
+            thinking("msg_late", 30, parent: 17, "2026-11-23T23:05:11.452Z", durationMs: 679_875),
+            block("msg_late", 31, parent: 30, index: 1, "2026-11-23T23:05:13.102Z"),
+        ])
+        XCTAssertEqual(rows()["session:msg_late"]?.latencyMs, 684_220)
+        XCTAssertEqual(rows()["session:msg_late"]?.firstTokenMs, 2_695)
+    }
+
     /// 回复的各块逐块写：上一轮读到第一块时成行，耗时只算到第一块；后面的块到了（主会话的各块都带最终用量，
     /// 这一行不会被替换），耗时延长。
     /// 杀变异体：合并时沿用旧耗时、不取大（停在 5000）；只在行被替换时才更新计时（停在 5000）。
@@ -290,12 +387,13 @@ final class SessionTimingTests: XCTestCase {
         XCTAssertEqual(r["session:msg_32"]?.latencyMs, 0)
     }
 
-    /// 回看窗口 256KB（上游 CHAIN_SEED_BYTES）：起点行在游标前 200KB 处还看得到；300KB 外看不到，
-    /// 这条不估（上游同样只估得到窗口里的）。
-    /// 杀变异体：回看窗口放大到 512KB（far → 9000）或缩到 128KB（near → 0）；窗口不从头开始时
-    /// 没丢掉第一段半行（far 窗口里那半截大行本来就解析不出来，杀不到——由 near 兜住窗口从头开始的分支）。
-    func testLookBehindWindowIsTwoHundredFiftySixKilobytes() throws {
-        for (name, padKB) in [("near.jsonl", 200), ("far.jsonl", 300)] {
+    /// 回看窗口：先看游标前 256KB（上游 CHAIN_SEED_BYTES），起点行在 200KB 处直接看得到；300KB 处要靠往前 1MB
+    /// 再找一次（上游 cd3ed0377 的 MAX_CHAIN_SEED_BYTES）；1100KB 外两个窗口都够不着，这条不估。
+    /// 2026-12-08 之前上游只看 256KB，far 这条不估（这里原先断言 0）。
+    /// 杀变异体：重找窗口放大到 2MB（beyond → 9000）或缩到 256KB（far → 0）；窗口不从头开始时没丢掉第一段半行
+    /// （far、beyond 窗口里那半截大行本来就解析不出来，杀不到——由 near 兜住窗口从头开始的分支）。
+    func testLookBehindWindowIsTwoHundredFiftySixKilobytesThenOneMegabyte() throws {
+        for (name, padKB) in [("near.jsonl", 200), ("far.jsonl", 300), ("beyond.jsonl", 1_100)] {
             let msg = "msg_" + name.replacingOccurrences(of: ".jsonl", with: "")
             let before = [
                 chain("user", 1, parent: nil, "2026-06-07T13:00:00.000Z"),
@@ -306,7 +404,8 @@ final class SessionTimingTests: XCTestCase {
         }
         let r = rows()
         XCTAssertEqual(r["session:msg_near"]?.latencyMs, 9_000)
-        XCTAssertEqual(r["session:msg_far"]?.latencyMs, 0)
+        XCTAssertEqual(r["session:msg_far"]?.latencyMs, 9_000)
+        XCTAssertEqual(r["session:msg_beyond"]?.latencyMs, 0)
     }
 
     /// 结束取各块时间戳里最晚的（Option::max）：后写的块时间戳更早、或者干脆没有时间戳，都不能把结束往回拉。
