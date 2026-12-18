@@ -8,14 +8,16 @@ enum BridgePayload {
     private static let iso = ISO8601DateFormatter()
 
     /// [QuotaTier] → 前端可消费、WKWebView 可序列化的 JSON：
-    /// [{ name, utilization(0–100), resetsAt: ISO8601?, planLabel? }]。
-    static func quota(_ tiers: [QuotaTier]) -> [[String: Any]] {
+    /// [{ name, utilization(0–100), resetsAt: ISO8601?, planLabel?, queriedAt: 毫秒? }]。queriedAt 是读到这些数的时刻，各档相同。
+    static func quota(_ tiers: [QuotaTier], queriedAt: Date?) -> [[String: Any]] {
+        let queried: Any = queriedAt.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) } ?? NSNull()
         return tiers.map { t in
             [
                 "name": t.name,
                 "utilization": t.utilization,
                 "resetsAt": t.resetsAt.map { iso.string(from: $0) } ?? NSNull(),
                 "planLabel": t.planLabel ?? NSNull(),
+                "queriedAt": queried,
             ]
         }
     }

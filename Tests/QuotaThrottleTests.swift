@@ -39,11 +39,11 @@ final class QuotaThrottleTests: XCTestCase {
         XCTAssertEqual(QuotaSnapshot.live(tiers, now: t0).map(\.name), ["seven_day", "seven_day_opus"])
     }
 
-    // 负责杀的变异体：落盘丢字段（套餐名、上次查询时刻）/ 坏数据不报错而是读成空快照。
+    // 负责杀的变异体：落盘丢字段（套餐名、上次查询时刻、读到的时刻）/ 坏数据不报错而是读成空快照。
     func testSnapshotRoundTripsThroughData() throws {
         let snapshot = QuotaSnapshot(
             tiers: [QuotaTier(name: "seven_day", utilization: 42.5, resetsAt: t0, planLabel: "Ultra")],
-            lastAttempt: t0)
+            lastAttempt: t0, queriedAt: t0.addingTimeInterval(-300))
         XCTAssertEqual(try QuotaSnapshot.decode(snapshot.encoded()), snapshot)
         XCTAssertThrowsError(try QuotaSnapshot.decode(Data("not json".utf8)))
     }

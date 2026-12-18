@@ -192,8 +192,42 @@ final class QuotaCacheTests: XCTestCase {
             XCTAssertEqual(afterRestart.tiers, [], "清空要落盘：\(status)")
             clock.advance(300)
             shown = await cache.read { fetcher.next() }
-            XCTAssertEqual(shown, QuotaRead(tiers: [tier(55)], problem: nil), "\(status)")
+            XCTAssertEqual(shown, QuotaRead(tiers: [tier(55)], problem: nil, queriedAt: t0.addingTimeInterval(600)), "\(status)")
         }
+    }
+
+    // 读数带着「什么时候读到的」：主窗口的节奏线按读到那一刻算时间过了多少，不能拿旧读数跟现在比（旧快照放着不动也会从
+    // 「用快了」漂成「宽裕」）。瞬时失败、空结果保留上次的数，时刻跟着那份数走；确定性失败清空，时刻一起清；重启后还在；
+    // 升级前落盘的快照没有这一项，当不知道。
+    // 负责杀的变异体：时刻没落盘 / 失败或空结果也把时刻刷成现在 / 清空后还留着旧时刻 / 用发起查询的时刻而不是读到的时刻。
+    func testReadsSayWhenTheNumbersWereRead() async throws {
+        let clock = Clock(t0), memory = Memory()
+        let fetcher = Fetcher([.failure(.unreachable("网络错误")), .success([]), .failure(.signedOut)])
+        let cache = QuotaCache(store: memory.store, now: { clock.now })
+        var shown = await cache.read {
+            clock.advance(7)                                     // 查询本身花了 7 秒
+            return .success([self.tier(40)])
+        }
+        let readAt = t0.addingTimeInterval(7)
+        XCTAssertEqual(shown.queriedAt, readAt)
+        for reason in ["网络错误", "空结果"] {
+            clock.advance(300)
+            shown = await cache.read { fetcher.next() }
+            XCTAssertEqual(shown.tiers.map(\.utilization), [40], reason)
+            XCTAssertEqual(shown.queriedAt, readAt, reason)
+        }
+        let restarted = QuotaCache(store: memory.store, now: { clock.now })
+        shown = await restarted.read { fetcher.next() }          // 5 分钟内，不查
+        XCTAssertEqual(shown.queriedAt, readAt, "重启后还知道是什么时候读到的")
+        clock.advance(300)
+        shown = await cache.read { fetcher.next() }              // 登录失效
+        XCTAssertNil(shown.queriedAt)
+
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: QuotaSnapshot(tiers: [tier(40)], lastAttempt: t0, queriedAt: t0)
+            .encoded()) as? [String: Any])
+        XCTAssertNotNil(json.removeValue(forKey: "queriedAt"))
+        let old = try QuotaSnapshot.decode(JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(old, QuotaSnapshot(tiers: [tier(40)], lastAttempt: t0))
     }
 
     // 瞬时失败不抹掉上一次确定性失败的原因：还不知道恢复没有，提示照留，数也还是空的。

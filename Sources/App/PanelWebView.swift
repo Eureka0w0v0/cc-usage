@@ -89,7 +89,7 @@ struct PanelWebView: NSViewRepresentable {
             if cmd == "get_quota" {
                 Task { @MainActor in
                     let read = await QuotaService.read()
-                    replyHandler(BridgePayload.quota(read.tiers), nil)
+                    replyHandler(BridgePayload.quota(read.tiers, queriedAt: read.queriedAt), nil)
                 }
                 return
             }

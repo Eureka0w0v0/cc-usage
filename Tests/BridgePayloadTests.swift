@@ -115,10 +115,14 @@ final class BridgePayloadTests: XCTestCase {
 
     func testQuotaKeysKeepNullsForMissingValues() {
         let tier = QuotaTier(name: "five_hour", utilization: 12.5, resetsAt: nil)
-        let d = BridgePayload.quota([tier])[0]
-        XCTAssertEqual(keys(d), ["name", "utilization", "resetsAt", "planLabel"])
+        let d = BridgePayload.quota([tier], queriedAt: nil)[0]
+        XCTAssertEqual(keys(d), ["name", "utilization", "resetsAt", "planLabel", "queriedAt"])
         XCTAssertTrue(d["resetsAt"] is NSNull)
         XCTAssertTrue(d["planLabel"] is NSNull)
+        XCTAssertTrue(d["queriedAt"] is NSNull)
+        // 查询时刻是毫秒（前端拿它和 Date.now() 比）。负责杀的变异体：给成秒。
+        let known = BridgePayload.quota([tier], queriedAt: Date(timeIntervalSince1970: 1_797_000_000.25))[0]
+        XCTAssertEqual(known["queriedAt"] as? Int64, 1_797_000_000_250)
     }
 
     /// WKWebView 的 reply 要能序列化：NSNull 可以，Optional 包着的 nil 不行。
@@ -133,7 +137,8 @@ final class BridgePayloadTests: XCTestCase {
             BridgePayload.summary(s),
             BridgePayload.summaryByApp([(appType: "a", summary: s)]),
             BridgePayload.trends([TrendBucket(startTs: 0)]),
-            BridgePayload.quota([QuotaTier(name: "n", utilization: 1, resetsAt: Date(timeIntervalSince1970: 0))]),
+            BridgePayload.quota([QuotaTier(name: "n", utilization: 1, resetsAt: Date(timeIntervalSince1970: 0))],
+                                queriedAt: Date(timeIntervalSince1970: 0)),
         ]
         for p in payloads { XCTAssertTrue(JSONSerialization.isValidJSONObject(p), "\(p)") }
     }

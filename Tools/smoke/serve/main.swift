@@ -22,10 +22,17 @@ while let line = readLine() {
         continue
     }
     if cmd == "get_quota" {
-        let tiers = [QuotaTier(name: "five_hour", utilization: 42, resetsAt: Date(timeIntervalSince1970: 1_900_000_000),
-                               planLabel: "Smoke"),
-                     QuotaTier(name: "seven_day", utilization: 12, resetsAt: nil, planLabel: "Smoke")]
-        print(encode(["result": BridgePayload.quota(tiers)]))
+        // 页面时钟钉在冻结时刻，重置时刻按它算。三档正好是三种节奏：5H 时间过了 60%、用了 42%（宽裕）；Week 过了 70%、
+        // 用了 78%（偏快）；Fable 过了 70%、用了 95%（极快）。Opus 没有重置时刻，不画节奏线。
+        let nowMs = ((request["args"] as? [String: Any])?["nowMs"] as? NSNumber)?.doubleValue
+        let now = nowMs.map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
+        func tier(_ name: String, _ used: Double, resetsInHours: Double?) -> QuotaTier {
+            QuotaTier(name: name, utilization: used, resetsAt: resetsInHours.map { now.addingTimeInterval($0 * 3600) },
+                      planLabel: "Smoke")
+        }
+        let tiers = [tier("five_hour", 42, resetsInHours: 2), tier("seven_day", 78, resetsInHours: 50),
+                     tier("seven_day_fable", 95, resetsInHours: 50), tier("seven_day_opus", 12, resetsInHours: nil)]
+        print(encode(["result": BridgePayload.quota(tiers, queriedAt: now.addingTimeInterval(-60))]))
         continue
     }
     do {

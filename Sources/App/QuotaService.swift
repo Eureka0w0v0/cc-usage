@@ -69,10 +69,13 @@ enum QuotaProblem: Equatable, Sendable {
     case failed
 }
 
-/// 一次读取交给界面的：现在能显示的各档额度，和（确定性失败时）读不到的原因。
+/// 一次读取交给界面的：现在能显示的各档额度，（确定性失败时）读不到的原因，以及这些数是什么时候读到的。
 struct QuotaRead: Equatable, Sendable {
     var tiers: [QuotaTier]
     var problem: QuotaProblem?
+    /// 读到 `tiers` 的时刻；没有数、或是旧版本落盘的数时为 nil。主窗口的节奏线按它算时间过了多少（同上游的 queriedAt）：
+    /// 拿旧读数跟现在比，放着不动也会从「用快了」漂成「宽裕」。
+    var queriedAt: Date? = nil
 }
 
 // MARK: - 进程内共享额度缓存
@@ -125,9 +128,9 @@ actor QuotaCache {
 
     /// 电脑醒着才查。系统通知由 App 在组装处接上来（WakeMonitor）。
     nonisolated let wake: WakeGate
-    private var tiers: [QuotaTier]          // 上次成功数据；瞬时失败不清空，确定性失败清空
-    /// 上一次确定性失败的原因；成功后清掉。只在内存：重启后等第一次查询再有（码片的「—」靠落盘的空 tiers）。
-    private var problem: QuotaProblem?
+    /// 上次成功的数（瞬时失败不清空，确定性失败清空）和上一次确定性失败的原因（成功后清掉）。原因只在内存：重启后等第一次
+    /// 查询再有（码片的「—」靠落盘的空 tiers）。
+    private var last: QuotaRead
     private var throttle: QuotaThrottle
     /// 在途查询（并发去重 + 首屏等待）：启动时菜单栏先发起查询、面板 1–2s 后跟着读，
     /// 若只看节流闸门会拿到「窗口内但缓存还空」的空数组 → 徽标 "—" 干等 20s。
@@ -141,29 +144,33 @@ actor QuotaCache {
         self.wake = wake
         self.now = now
         let snapshot = store.load()
-        tiers = snapshot?.tiers ?? []
+        last = QuotaRead(tiers: snapshot?.tiers ?? [], problem: nil, queriedAt: snapshot?.queriedAt)
         throttle = QuotaThrottle(lastAttempt: snapshot?.lastAttempt)
     }
 
     /// 现在能显示的（过了重置时刻的档丢掉）。
-    private var current: QuotaRead { QuotaRead(tiers: QuotaSnapshot.live(tiers, now: now()), problem: problem) }
+    private var current: QuotaRead { live(last) }
+
+    private func live(_ read: QuotaRead) -> QuotaRead {
+        QuotaRead(tiers: QuotaSnapshot.live(read.tiers, now: now()), problem: read.problem, queriedAt: read.queriedAt)
+    }
 
     private func persist() {
-        store.save(QuotaSnapshot(tiers: tiers, lastAttempt: throttle.lastAttempt))
+        store.save(QuotaSnapshot(tiers: last.tiers, lastAttempt: throttle.lastAttempt, queriedAt: last.queriedAt))
     }
 
     /// 一次查询的结果之后该显示什么（纯函数；发起方回填和搭车方都经它，先后顺序不影响结果）。对齐 cc-switch
     /// `resolveDisplayUsage`：
-    /// - 成功 → 换成新数、原因清掉；空结果保留上次的数（本应用原有取舍）。
-    /// - 瞬时失败 → 原样保留（上次的数和原因都不动）。
+    /// - 成功 → 换成新数、原因清掉、记下读到的时刻；空结果保留上次的数和它的时刻（本应用原有取舍）。
+    /// - 瞬时失败 → 原样保留（上次的数、时刻和原因都不动）。
     /// - 确定性失败 → 清掉旧数、记下原因：旧数已不可信，再显示会把「要重新登录」藏起来（2026-12-02：登录被清空后，
     ///   码片挂着失效前的百分比过了一天）。
-    static func settle(_ result: Result<[QuotaTier], QuotaStatus>, tiers: [QuotaTier], problem: QuotaProblem?)
-        -> (tiers: [QuotaTier], problem: QuotaProblem?) {
+    static func settle(_ result: Result<[QuotaTier], QuotaStatus>, last: QuotaRead, now: Date) -> QuotaRead {
         switch result {
-        case .success(let fresh): return (fresh.isEmpty ? tiers : fresh, nil)
-        case .failure(let status) where status.isTransient: return (tiers, problem)
-        case .failure(let status): return ([], status.problem)
+        case .success(let fresh) where fresh.isEmpty: return QuotaRead(tiers: last.tiers, problem: nil, queriedAt: last.queriedAt)
+        case .success(let fresh): return QuotaRead(tiers: fresh, problem: nil, queriedAt: now)
+        case .failure(let status) where status.isTransient: return last
+        case .failure(let status): return QuotaRead(tiers: [], problem: status.problem)
         }
     }
 
@@ -181,7 +188,7 @@ actor QuotaCache {
 
     /// 按 settle 回填并落盘（确定性失败清空的旧数也要落盘，免得重启后复活）。
     private func apply(_ result: Result<[QuotaTier], QuotaStatus>) {
-        (tiers, problem) = Self.settle(result, tiers: tiers, problem: problem)
+        last = Self.settle(result, last: last, now: now())
         persist()
     }
 
@@ -196,11 +203,11 @@ actor QuotaCache {
     }
 
     /// 搭车在途请求时和发起方看到同样的结果：`inflight.value` 是 **原始** 结果，交给 settle 算，而不是「await 后读
-    /// self.tiers」——发起方回填与本方恢复执行同为 actor 上的独立任务，先后顺序无保证；按结果算则与顺序无关
+    /// self.last」——发起方回填与本方恢复执行同为 actor 上的独立任务，先后顺序无保证；按结果算则与顺序无关
     /// （瞬时失败两边都保留上次的数，确定性失败两边都清空）。
     private func joinInflight(_ task: Task<Result<[QuotaTier], QuotaStatus>, Never>) async -> QuotaRead {
-        let settled = Self.settle(await task.value, tiers: tiers, problem: problem)
-        return QuotaRead(tiers: QuotaSnapshot.live(settled.tiers, now: now()), problem: settled.problem)
+        let result = await task.value
+        return live(Self.settle(result, last: last, now: now()))
     }
 
     /// 强制取一次，用于用户手动动作（如在菜单栏勾选「额度」码片）：不受 5 分钟间隔限制，
