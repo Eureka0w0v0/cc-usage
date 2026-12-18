@@ -29,11 +29,11 @@
 
 ## 功能
 
-- ⚡ **菜单栏码片自由组合**:今日 / 近 7 天 / 近 30 天的 Tokens 与花费(D/W/M,按自然日算、含今天,与主窗口的 7d / 30d 同一口径),外加 5H / Week 官方额度百分比,想看哪个勾哪个;支持按 AI 分组(Claude / Codex / Gemini / OpenCode / Grok / Pi / MiniMax Code / Antigravity / Kimi Code / Oh My Pi / DeepSeek Harness / Copilot CLI / WorkBuddy)
+- ⚡ **菜单栏码片自由组合**:今日 / 近 7 天 / 近 30 天的 Tokens 与花费(D/W/M,按自然日算、含今天,与主窗口的 7d / 30d 同一口径),外加 5H / Week 官方额度百分比,想看哪个勾哪个;支持按 AI 分组(Claude / Codex / Gemini / OpenCode / Grok / Pi / MiniMax Code / Antigravity / Kimi Code / Oh My Pi / DeepSeek Harness / Copilot CLI / WorkBuddy / CodeBuddy CLI / ZCode / Qoder CLI)
 - 🧩 **Grok 分组**:可勾选 `grokbuild` 用量 Tokens/Cost;xAI **无公开 remaining/utilization 查询接口**,Quota 行与 Gemini/OpenCode 一样标注 `No quota API`(不做伪造百分比)
-- 📊 **1:1 真面板**:主窗口直接运行 cc-switch v4.0.40「用量统计」页的前端构建产物——点选指标条决定真 Recharts 趋势图画什么(柱形或面积,悬停提示与原版一致)、常驻的 53 周热力图、范围栏(含「全部」的日期范围、按 cc-switch「应用」页显示设置过滤的应用码片、供应商 → 模型的级联菜单),以及带数量、命中率、成功率、输出速度、首字时间的 Request Logs / Providers / Models 三个页签(≈ 表示按会话日志估算的值),与基础模型同价的推理档位按上游口径并成一行。请求日志可以自选显示的列(缓存写入、命中率、总耗时、状态码……),每页 10 / 20 / 50 条;日期范围、页签、指标和每页条数都会记住。点任意一条请求可看完整明细,请求 ID 一键复制。面板只读:会写 cc-switch 的功能(同步、重建、改价、它的用量设置)一律不放
+- 📊 **1:1 真面板**:主窗口直接运行 cc-switch「用量统计」页的前端构建产物(v4.0.57 加上之后合入的思考强度,具体提交见 `scripts/build-embed.sh`)——点选指标条决定真 Recharts 趋势图画什么(柱形或面积,悬停提示与原版一致)、常驻的 53 周热力图(点某一天在下面展开那天的明细,按住 Shift 再点另一天选一段,可以一键应用到筛选)、范围栏(含「全部」的日期范围、按 cc-switch「应用」页的显示设置和顺序排的应用码片、供应商 → 模型的级联菜单),以及带数量、命中率、成功率、输出速度、首字时间的 Request Logs / Providers / Models 三个页签(≈ 表示按会话日志估算的值),两张统计表点表头就能换列排序,与基础模型同价的推理档位按上游口径并成一行。请求日志可以自选显示的列(缓存写入、命中率、总耗时、状态码……),每页 10 / 20 / 50 条;日期范围、页签、指标和每页条数都会记住。点任意一条请求可看完整明细,请求 ID 一键复制;每条请求用的思考强度(low / high / max……,日志里写了才有)在明细里,鼠标停在模型名上也能看到。面板只读:会写 cc-switch 的功能(同步、重建、改价、它的用量设置)一律不放
 - 🔄 **5 秒实时刷新**:间隔可选 5/10/30/60 秒或关闭,选择持久化;菜单栏与主窗口共享同一个刷新节奏,数字永远一致
-- 🔋 **官方订阅额度**:读取本机 Claude Code 的 OAuth 凭据查询官方 `/api/oauth/usage`,5 分钟节流 + 共享缓存,上次的数重启后也还在;读取和刷新方式照搬 CC Switch:Claude Code 的登录过期时(比如平时只用 Claude Desktop,它不刷新终端版 Claude Code 的登录)——接口拒绝了它(401/403),或它本地已过期而这次没查到(包括被限流)——在本机跑一次 `claude -p /usage`(Claude Code 自己回答、不调模型,10 分钟最多一次),让它自己刷新登录,并显示它缓存的额度;断网、服务端出错(5xx)、限流时保留上次的数,确定性的失败(Claude Code 已退出登录、登录过期且没刷新成功、响应不对)则清掉旧数(码片显示 `7D:—`),并在菜单栏弹窗说明原因和怎么办,与 CC Switch 的分法一致;电脑睡眠或屏幕关着时(包括睡眠中几秒钟的维护唤醒)不查额度、也不请 Claude Code 刷新,免得刷新被睡眠打断;首屏即显,无需等待
+- 🔋 **官方订阅额度**:读取本机 Claude Code 的 OAuth 凭据查询官方 `/api/oauth/usage`,5 分钟节流 + 共享缓存,上次的数重启后也还在;读取和刷新方式照搬 CC Switch:Claude Code 的登录过期时(比如平时只用 Claude Desktop,它不刷新终端版 Claude Code 的登录)——接口拒绝了它(401/403),或它本地已过期而这次没查到(包括被限流)——在本机跑一次 `claude -p /usage`(Claude Code 自己回答、不调模型,10 分钟最多一次),让它自己刷新登录,并显示它缓存的额度;断网、服务端出错(5xx)、限流时保留上次的数,确定性的失败(Claude Code 已退出登录、登录过期且没刷新成功、响应不对)则清掉旧数(码片显示 `7D:—`),并在菜单栏弹窗说明原因和怎么办,与 CC Switch 的分法一致;电脑睡眠或屏幕关着时(包括睡眠中几秒钟的维护唤醒)不查额度、也不请 Claude Code 刷新,免得刷新被睡眠打断;首屏即显,无需等待。主窗口的额度条上有一道竖线,标出按时间均匀用的话现在该用到哪:填充没到它就是有富余,越过它的那一段变橙、超出 20 个点变红
 - 🛰️ **Antigravity 额度**:和 cc-switch 一样只问 agy 自己的 `/usage`(在本机跑 `agy --print /usage --output-format json`,不调模型),显示 Gemini、Claude/GPT 两组的 5 小时与每周窗口,Pro 档另有 Gemini 4 Argon 的每周额度(你的套餐返回哪些就显示哪些);需要装了 agy 并在 agy 里登录
 - 🔌 **cc-switch 关闭也照常实时**:内置只读「未入库增量」叠加层,直接增量解析 Claude Code 会话日志并按 cc-switch 的价格表现场定价;cc-switch 补录入库时自动去重收敛,实测数字无缝交接
 - 🧬 **OMP 用量实时可见、只算一次**:[Oh My Pi](https://github.com/sst/omp) 把会话写在 `~/.omp/agent/sessions`,cc-switch 从 v4.0.22 起把它当独立应用导入用量。本应用叠加 cc-switch 还没导入的部分,解析规则、request_id 和计价都与 cc-switch 的导入器一致,导入前后数字不跳;cc-switch 已有的行会被剔除(明细被汇总删掉后也一样)。cc-switch 低于 4.0.22 时,叠加层就是 OMP 用量的唯一来源。OMP 单独成组
@@ -63,7 +63,7 @@ xattr -d com.apple.quarantine "/Applications/CC Usage.app"
 
 ### 方式二:源码构建
 
-需要完整 Xcode 与 [XcodeGen](https://github.com/yonaskolb/XcodeGen)(`brew install xcodegen`):
+需要完整 Xcode 26 或更新版本(应用图标是 Icon Composer 格式)与 [XcodeGen](https://github.com/yonaskolb/XcodeGen)(`brew install xcodegen`):
 
 ```bash
 git clone https://github.com/Eureka0w0v0/cc-usage.git
@@ -102,7 +102,7 @@ flowchart TB
     ompjsonl[("~/.omp/agent/sessions<br/>OMP 会话 JSONL")]
     api(["api.anthropic.com<br/>/api/oauth/usage"])
     agycli(["agy --print /usage<br/>(Antigravity CLI)"])
-    ccswitch["cc-switch 本体<br/>(历史归档 + Codex/Gemini/Antigravity/Kimi/OMP/DSH/Copilot/WorkBuddy 导入)"]
+    ccswitch["cc-switch 本体<br/>(历史归档 + Codex/Gemini/Antigravity/Kimi/OMP/DSH/Copilot/WorkBuddy/CodeBuddy/ZCode/Qoder 导入)"]
 
     UsageStore -->|"只读"| db
     SessionOverlay -->|"只读尾部增量"| jsonl
