@@ -243,14 +243,14 @@ public final class UsageStore: @unchecked Sendable {
             alias: "l",
             multiplier: CostMultiplier.sql("l.cost_multiplier"),
             hasSemantics: hasSemantics(db), hasFallbackTable: hasFallbackPricing(db),
-            hasRequestModel: SQLite.hasColumn(db, "proxy_request_logs", "request_model"))
+            hasRequestModel: SQLite.hasColumn(db, "proxy_request_logs", "request_model"), perRequest: true)
     }
     /// 成本（rollups 侧）。该表没有 cost_multiplier 列，倍率恒 1。
     func costR(_ db: OpaquePointer) -> String {
         ModelPricing.costSQL(
             alias: "r", multiplier: "1.0",
             hasSemantics: hasSemantics(db), hasFallbackTable: hasFallbackPricing(db),
-            hasRequestModel: SQLite.hasColumn(db, "usage_daily_rollups", "request_model"))
+            hasRequestModel: SQLite.hasColumn(db, "usage_daily_rollups", "request_model"), perRequest: false)
     }
 
     /// 缺省时间窗填充：start 缺省 = 本地今日零点，end 缺省 = now（snapshot / trendBuckets 共用）。

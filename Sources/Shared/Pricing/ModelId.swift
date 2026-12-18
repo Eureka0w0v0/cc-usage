@@ -1,13 +1,14 @@
 import Foundation
 
-/// 模型 id 归一化与定价候选链（对齐 cc-switch v4.0.36 的 model_pricing_candidates /
+/// 模型 id 归一化与定价候选链（对齐 cc-switch v4.0.57 的 model_pricing_candidates /
 /// should_try_pricing_prefix_match / find_direct_model_pricing_row 的候选部分）。纯字符串逻辑，
 /// ModelPricing、PricingTable 与两个 overlay 都依赖它。
 /// 早前挂在 SessionOverlay 上，让定价模块反向依赖会话扫描器、形成 ModelPricing ↔ SessionOverlay
 /// 的环；搬到这里之后依赖只剩单向：overlay → ModelPricing → ModelId。
 enum ModelId {
     /// 一个查价候选。`allowsPrefixMatch` = 所有候选的精确匹配都落空后，能不能拿它做前缀匹配
-    /// （`model_id LIKE '<id>-%'`）。从 Flash / Hydrogen 的 tiered、Orchestrator、worker 派生出来的基础模型
+    /// （`model_id LIKE '<id>-%'`）。从 Flash / Hydrogen 的 tiered、Orchestrator、worker 派生出来的基础模型，
+    /// 以及按网关写法换算出来的名字（Fireworks 的 p、省掉的厂商名，v4.0.55）
     /// 只做精确匹配：基础价缺失时宁可不定价，也不能借 `-preview` 或别的档位的价（上游 #9600 / #9706 / #9686）。
     struct Candidate: Equatable {
         let id: String
@@ -16,14 +17,15 @@ enum ModelId {
 
     static let reasoningEffortSuffixes = ["-minimal", "-low", "-medium", "-high", "-xhigh"]
 
-    /// 对齐 model_pricing_candidates（v4.0.36）：清洗后按**队列**（先进先出）逐条展开，各规则的先后同上游——
-    /// 命名空间 → Claude Desktop 的非 Anthropic 前缀 → `-v<N>` → Claude 点转横线 → 日期尾 → 推理档 →
-    /// Flash tiered → Hydrogen tiered → Orchestrator / worker → Claude thinking。候选的顺序就是查价的优先级。
+    /// 对齐 model_pricing_candidates（v4.0.57）：清洗后按**队列**（先进先出）逐条展开，各规则的先后同上游——
+    /// （先把省掉的厂商名拼回去，排在清洗后的名字后面）命名空间 → Claude Desktop 的非 Anthropic 前缀 → `-v<N>` →
+    /// Claude 点转横线 → 日期尾 → 推理档 → Fireworks 版本点 → Flash tiered → Hydrogen tiered → Orchestrator / worker → Claude thinking。候选的顺序就是查价的优先级。
     /// （v4.0.34 及以前是栈式展开、后进先出，上游 #9600 改成了队列。）
     static func pricingCandidates(_ modelId: String) -> [Candidate] {
         guard let cleaned = clean(modelId) else { return [] }
         var candidates: [Candidate] = []
         var queue = [Candidate(id: cleaned, allowsPrefixMatch: true)]
+        if let joined = rejoinVendorShorthand(modelId) { queue.append(Candidate(id: joined, allowsPrefixMatch: false)) }
         var head = 0
         while head < queue.count {
             let current = queue[head]
@@ -41,6 +43,7 @@ enum ModelId {
             }
             if let s = stripDateSuffix(c) { derive(s) }
             if let s = stripReasoningEffortSuffix(c) { derive(s) }
+            if let s = fireworksVersionDots(c) { exactOnly(s) }
             if let s = stripGeminiFlashTieredSuffix(c) { exactOnly(s) }
             if c == hydrogenTiered { exactOnly(hydrogenBase) }
             if c == hydrogenOrchestrator || c == flashWorkerAgy { exactOnly(hydrogenBase) }
@@ -70,6 +73,22 @@ enum ModelId {
             if let s = stripDateSuffix(c) { queue.append(s) }
         }
         return candidates
+    }
+
+    /// 判断 Codex 型号支不支持分档用的名字（对齐 codex_pricing_model）：清洗、剥推理档、剥日期尾各一次。占位符给空串。
+    static func codexPricingModel(_ modelId: String) -> String {
+        guard let cleaned = clean(modelId) else { return "" }
+        let base = stripReasoningEffortSuffix(cleaned) ?? cleaned
+        return stripDateSuffix(base) ?? base
+    }
+
+    /// 带点的 Claude 定价行也认的横线写法（对齐 dotted_claude_pricing_alias，上游 v4.0.52）：models.dev 的聚合源把版本写成
+    /// `claude-mythos-5.2`，Anthropic 的模型 id 和会话日志里是 `claude-mythos-5-2`。只认 Anthropic 自己的型号——
+    /// `gpt-5.2`、`gemini-2.5` 的点是官方写法，Claude Desktop 给第三方模型加 `claude-` 前缀的也不算。
+    static func dottedClaudeAlias(_ id: String) -> String? {
+        let id = id.lowercased()
+        guard id.hasPrefix("claude-"), id.contains("."), stripDesktopNonAnthropicPrefix(id) == nil else { return nil }
+        return id.replacingOccurrences(of: ".", with: "-")
     }
 
     /// 对齐 should_try_pricing_prefix_match（claude ≥3 段、o 系 ≥1 段、常见家族 ≥2 段）。
@@ -186,6 +205,31 @@ enum ModelId {
             if let base = stripSuffixIgnoringASCIICase(id, suffix) { return base }
         }
         return nil
+    }
+
+    /// 把网关省掉的厂商名拼回来（对齐 rejoin_vendor_shorthand，上游 v4.0.55）：TokenPlus 把 `minimax-m3.1-flash` 写成
+    /// `minimax/m3.1-flash`，清洗时命名空间整个丢了。只对名单里的厂商做，已经带厂商名的不动。
+    private static let vendorShorthandNamespaces = ["minimax"]
+
+    private static func rejoinVendorShorthand(_ modelId: String) -> String? {
+        let segments = modelId.split(separator: "/", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard segments.count >= 2, let rest = segments.last, !rest.isEmpty else { return nil }
+        let vendor = segments[segments.count - 2].lowercased()
+        guard vendorShorthandNamespaces.contains(vendor), !rest.lowercased().hasPrefix(vendor) else { return nil }
+        return clean("\(vendor)-\(rest)")
+    }
+
+    /// Fireworks 把版本号里的点写成 p：`glm-5p3` → `glm-5.3`（对齐 fireworks_version_dots，上游 v4.0.55）。
+    /// 只换夹在两个数字中间的 p；一个都没换返回 nil。
+    private static func fireworksVersionDots(_ id: String) -> String? {
+        let bytes = Array(id.utf8)
+        let isDigit = { (i: Int) in bytes.indices.contains(i) && (48...57).contains(bytes[i]) }
+        let dots = bytes.indices.filter { bytes[$0] == UInt8(ascii: "p") && isDigit($0 - 1) && isDigit($0 + 1) }
+        guard !dots.isEmpty else { return nil }
+        var out = bytes
+        for i in dots { out[i] = UInt8(ascii: ".") }
+        return String(decoding: out, as: UTF8.self)
     }
 
     /// `gemini-<版本>-flash-tiered` → `gemini-<版本>-flash`，版本是点分的 ASCII 数字段（每段非空）。

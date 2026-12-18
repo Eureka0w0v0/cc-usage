@@ -29,10 +29,11 @@ public enum ModelPricing {
         Row(input: i, output: o, cacheRead: cr, cacheCreation: cw)
     }
 
-    /// 对齐 cc-switch seed_model_pricing 的 245 条内置定价（同步至 v4.0.50）。
+    /// 对齐 cc-switch seed_model_pricing 的 253 条内置定价（同步至 v4.0.57）。
     /// 由 scripts/sync-pricing.sh 生成，勿手改；新模型先放下面的 `localExtras`。
     static let upstream: [String: Row] = [
         "claude-fable-5-2": R(8, 40, 0.2, 10),  // Claude Fable 5.2
+        "claude-mythos-5-2": R(8, 40, 0.2, 10),  // Claude Mythos 5.2
         "claude-fable-5-1": R(10, 50, 0.25, 12.5),  // Claude Fable 5.1
         "claude-mythos-5-1": R(10, 50, 0.25, 12.5),  // Claude Mythos 5.1
         "claude-fable-5": R(10, 50, 1, 12.5),  // Claude Fable 5
@@ -60,6 +61,7 @@ public enum ModelPricing {
         "gpt-6-astra": R(10, 50, 1, 12.5),  // GPT-6 Astra
         "gpt-6.2-sol": R(2, 10, 0.1, 2.5),  // GPT-6.2 Sol
         "gpt-6.2-astra": R(8, 40, 0.4, 10),  // GPT-6.2 Astra
+        "gpt-6.3-astra": R(8, 40, 0.4, 10),  // GPT-6.3 Astra
         "gpt-6.1-sol": R(2, 10, 0.1, 2.5),  // GPT-6.1 Sol
         "gpt-6.1-terra": R(1, 5, 0.05, 1.25),  // GPT-6.1 Terra
         "gpt-6-sol": R(2, 10, 0.2, 2.5),  // GPT-6 Sol
@@ -150,8 +152,9 @@ public enum ModelPricing {
         "gemini-2.5-flash": R(0.3, 2.5, 0.03, 0),  // Gemini 2.5 Flash
         "gemini-2.5-flash-lite": R(0.1, 0.4, 0.01, 0),  // Gemini 2.5 Flash Lite
         "gemini-2.0-flash": R(0.1, 0.4, 0.025, 0),  // Gemini 2.0 Flash
-        "step-5-preview": R(0.98, 2.8, 0.1, 0),  // Step 5 Preview
-        "step-3.7-flash": R(0.19, 1.13, 0.04, 0),  // Step 3.7 Flash
+        "step-5": R(1, 2.7, 0.1, 0),  // Step 5
+        "step-5-preview": R(1, 2.7, 0.1, 0),  // Step 5 Preview
+        "step-3.7-flash": R(0.2, 1.15, 0.04, 0),  // Step 3.7 Flash
         "step-3.5-flash": R(0.1, 0.3, 0.02, 0),  // Step 3.5 Flash
         "step-3.5-flash-2603": R(0.1, 0.3, 0.02, 0),  // Step 3.5 Flash 2603
         "doubao-seed-2-1-pro": R(0.84, 4.2, 0.17, 0),  // Doubao Seed 2.1 Pro
@@ -172,6 +175,8 @@ public enum ModelPricing {
         "deepseek-v4.1-flash": R(0.3, 1.2, 0.006, 0),  // DeepSeek V4.1 Flash
         "deepseek-v4-flash": R(0.3, 1.2, 0.006, 0),  // DeepSeek V4 Flash
         "deepseek-v4-flash-0731": R(0.3, 1.2, 0.006, 0),  // DeepSeek V4 Flash
+        "deepseek-v4.1-flash-1017": R(0.3, 1.2, 0.006, 0),  // DeepSeek V4.1 Flash
+        "deepseek-v4.1-flash-1214": R(0.3, 1.2, 0.006, 0),  // DeepSeek V4.1 Flash
         "deepseek-v4-flash-vision-exp": R(0.3, 1.2, 0.006, 0),  // DeepSeek V4 Flash Vision Exp
         "deepseek-v4-pro": R(1.32, 3.96, 0.044, 0),  // DeepSeek V4 Pro
         "kimi-k2-thinking": R(0.55, 2.2, 0.1, 0),  // Kimi K2 Thinking
@@ -202,6 +207,7 @@ public enum ModelPricing {
         "minimax-m3": R(0.3, 1.2, 0.06, 0),  // MiniMax M3
         "minimax-m3.1-flash": R(0.15, 0.6, 0.015, 0),  // MiniMax M3.1 Flash
         "minimax-m4": R(0.8, 3.1, 0.05, 0),  // MiniMax M4
+        "minimax-m4-highspeed": R(1.6, 6.2, 0.1, 0),  // MiniMax M4 Highspeed
         "glm-4.7": R(0.6, 2.2, 0.11, 0),  // GLM-4.7
         "glm-4.6": R(0.6, 2.2, 0.11, 0),  // GLM-4.6
         "glm-5": R(1, 3.2, 0.2, 0),  // GLM-5
@@ -218,24 +224,25 @@ public enum ModelPricing {
         "mimo-v2.5": R(0.14, 0.28, 0.0028, 0),  // MiMo V2.5
         "mimo-v2.5-pro": R(0.435, 0.87, 0.0036, 0),  // MiMo V2.5 Pro
         "qwen4-max": R(1.5, 4.5, 0.075, 1.875),  // Qwen4 Max
+        "qwen4-35b-a3b": R(0.06, 0.36, 0.003, 0.075),  // Qwen4 35B A3B
         "qwen3.8-max": R(2, 6, 0.25, 2.5),  // Qwen3.8 Max
         "qwen3.8-flash": R(0.15, 0.47, 0.016, 0.2),  // Qwen3.8 Flash
         "qwen3.8-2.4t-a95b": R(2, 6, 0.25, 2.5),  // Qwen3.8 2.4T A95B
         "qwen3.8-27b": R(0.5, 3, 0.1, 0.625),  // Qwen3.8 27B
-        "qwen3.7-max": R(2.5, 7.5, 0.25, 0),  // Qwen3.7 Max
-        "qwen3.7-plus": R(0.4, 1.6, 0.08, 0),  // Qwen3.7 Plus
+        "qwen3.7-max": R(2.5, 7.5, 0.5, 3.125),  // Qwen3.7 Max
+        "qwen3.7-plus": R(0.4, 1.6, 0.08, 0.5),  // Qwen3.7 Plus
         "qwen3.7-flash": R(0.03, 0.13, 0.006, 0.0375),  // Qwen3.7 Flash
         "qwen3.6-27b": R(0.6, 3.6, 0, 0),  // Qwen3.6 27B
         "qwen3.8-omni-flash": R(0.15, 0.47, 0.016, 0),  // Qwen3.8 Omni Flash
-        "qwen3.6-plus": R(0.325, 1.95, 0.065, 0),  // Qwen3.6 Plus
-        "qwen3.6-flash": R(0.1875, 1.125, 0.0375, 0),  // Qwen3.6 Flash
-        "qwen3.5-plus": R(0.26, 1.56, 0.052, 0),  // Qwen3.5 Plus
+        "qwen3.6-plus": R(0.5, 3, 0.05, 0.625),  // Qwen3.6 Plus
+        "qwen3.6-flash": R(0.25, 1.5, 0.025, 0.3125),  // Qwen3.6 Flash
+        "qwen3.5-plus": R(0.4, 2.4, 0.04, 0.5),  // Qwen3.5 Plus
         "qwen3-max": R(0.78, 3.9, 0, 0),  // Qwen3 Max
         "qwen3-235b-a22b": R(0.7, 8.4, 0, 0),  // Qwen3 235B-A22B
         "qwen3-coder-plus": R(0.65, 3.25, 0.13, 0),  // Qwen3 Coder Plus
         "qwen3-coder-480b": R(0.65, 3.25, 0, 0),  // Qwen3 Coder 480B
         "qwen3-coder-480b-a35b-instruct": R(0.65, 3.25, 0, 0),  // Qwen3 Coder 480B-A35B Instruct
-        "qwen3-coder-flash": R(0.195, 0.975, 0.039, 0),  // Qwen3 Coder Flash
+        "qwen3-coder-flash": R(0.3, 1.5, 0.06, 0.375),  // Qwen3 Coder Flash
         "qwen3-coder-next": R(0.12, 0.75, 0, 0),  // Qwen3 Coder Next
         "qwq-plus": R(0.8, 2.4, 0, 0),  // QwQ Plus
         "qwq-32b": R(0.2, 0.6, 0, 0),  // QwQ 32B
@@ -266,6 +273,7 @@ public enum ModelPricing {
         "devstral-small-1.1": R(0.07, 0.28, 0.01, 0),  // Devstral Small 1.1
         "devstral-2-2512": R(0.4, 2, 0.04, 0),  // Devstral 2
         "devstral-medium": R(0.4, 2, 0.04, 0),  // Devstral Medium
+        "mistral-large-4": R(0.7, 2.1, 0.07, 0),  // Mistral Large 4
         "mistral-large-3-2512": R(0.5, 1.5, 0.05, 0),  // Mistral Large 3
         "mistral-medium-3.1": R(0.4, 2, 0.04, 0),  // Mistral Medium 3.1
         "mistral-small-3.2-24b": R(0.075, 0.2, 0.01, 0),  // Mistral Small 3.2
@@ -296,17 +304,11 @@ public enum ModelPricing {
     /// - `grok-4.6-build` / `grok-4.7-build` / `grok-4.7-build-fast` 曾在此先行（取自当时未发版的
     ///   上游 main `258c367f`），上游 v4.0.23 收录（同价）后于 2026-11-10 移除。
     /// - `claude-fable-5-2` 曾在此先行，上游 v4.0.30 收录（#9426，同价）后于 2026-11-18 移除。
+    /// - `claude-mythos-5-2` 曾在此先行（缓存读 0.025x = $0.20，不是常规 0.1x），上游 v4.0.52 收录
+    ///   （`997108791`，同价）后于 2026-12-18 移除。
     ///
     /// 本区清空时空字典是正常状态，不是遗漏。
-    static let localExtras: [String: Row] = [
-        // Claude Mythos 5.2（2026-11-10 对照官方定价页）：与 Fable 5.2 同价，$8 / $40，比 5.1 便宜两成。
-        // 缓存读 0.025x = $0.20——不是常规 0.1x 的 $0.80，也不是 5.1 的 $0.25；
-        // 缓存写 1.25x = $10（$16 是 1 小时档，本表只有 5 分钟一列，1 小时档由
-        // ClaudeCacheWriteBilling 按 ×1.6 现算，正好 $16）。
-        // 候选链不把末尾的 `-2` 当日期尾，前缀兜底又是 `id-` 单向，缺行时查不到价、记 $0。
-        // 上游 v4.0.30 只收录了 Fable 5.2；到 v4.0.34 / main `bdbc9604` 都没有这一行。
-        "claude-mythos-5-2": R(8, 40, 0.20, 10),  // Claude Mythos 5.2
-    ]
+    static let localExtras: [String: Row] = [:]
 
     /// 查价与 TEMP 兜底表用的全集。上游优先：用户在 cc-switch 改过的价、上游修正过的价
     /// 都不该被本地行盖掉。
@@ -354,7 +356,7 @@ public enum ModelPricing {
         let ddl = """
         CREATE TEMP TABLE IF NOT EXISTS \(fallbackTable) (
             model_id TEXT PRIMARY KEY, inp REAL NOT NULL, outp REAL NOT NULL,
-            cr REAL NOT NULL, cw REAL NOT NULL
+            cr REAL NOT NULL, cw REAL NOT NULL, lc INTEGER NOT NULL
         )
         """
         guard sqlite3_exec(db, ddl, nil, nil, nil) == SQLITE_OK else { return false }
@@ -368,7 +370,7 @@ public enum ModelPricing {
         sqlite3_finalize(countStmt)
         if alreadyFilled { seedResolvedAliases(db); return true }
 
-        let sql = "INSERT OR IGNORE INTO \(fallbackTable) VALUES (?,?,?,?,?)"
+        let sql = "INSERT OR IGNORE INTO \(fallbackTable) VALUES (?,?,?,?,?,?)"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return false }
         defer { sqlite3_finalize(stmt) }
@@ -380,6 +382,7 @@ public enum ModelPricing {
             sqlite3_bind_double(stmt, 3, row.output)
             sqlite3_bind_double(stmt, 4, row.cacheRead)
             sqlite3_bind_double(stmt, 5, row.cacheCreation)
+            sqlite3_bind_int(stmt, 6, CodexLongContext.supportsTiers(id) ? 1 : 0)
             _ = sqlite3_step(stmt)
         }
         sqlite3_exec(db, "COMMIT", nil, nil, nil)
@@ -412,7 +415,7 @@ public enum ModelPricing {
         guard !ids.isEmpty else { return }
 
         var stmt: OpaquePointer?
-        let ins = "INSERT OR IGNORE INTO \(fallbackTable) VALUES (?,?,?,?,?)"
+        let ins = "INSERT OR IGNORE INTO \(fallbackTable) VALUES (?,?,?,?,?,?)"
         guard sqlite3_prepare_v2(db, ins, -1, &stmt, nil) == SQLITE_OK else {
             sqlite3_finalize(stmt); return
         }
@@ -430,11 +433,13 @@ public enum ModelPricing {
             sqlite3_bind_double(stmt, 3, p.output)
             sqlite3_bind_double(stmt, 4, p.cacheRead)
             sqlite3_bind_double(stmt, 5, p.cacheCreation)
+            sqlite3_bind_int(stmt, 6, CodexLongContext.supportsTiers(raw) ? 1 : 0)
             _ = sqlite3_step(stmt)
         }
         sqlite3_exec(db, "COMMIT", nil, nil, nil)
     }
 
+    /// 列：模型 id、四个单价（输入 / 输出 / 缓存读 / 缓存写）、`lc` = 支不支持 Codex 长上下文档（CodexLongContext）。
     public static let fallbackTable = "ccu_fallback_pricing"
 
     /// 归一化 model 列的 SQL 表达式：小写 + 去 [1m] 上下文标记 + 去首尾空白。
@@ -477,12 +482,15 @@ public enum ModelPricing {
         """
     }
 
-    /// 用某个模型列去兜底表取价并算出总价；取不到行则为 NULL（供 COALESCE 判定）。
+    /// 用某个模型列去兜底表取价并算出总价；取不到行则为 NULL（供 COALESCE 判定）。`perRequest`：一行就是一次请求，
+    /// 够条件时套 Codex 长上下文价；日汇总一行是一天的合计，不能拿合计去比单次请求的门槛。
     private static func priceByColumn(_ a: String, _ modelCol: String,
-                                      billable: String, multiplier: String) -> String {
-        """
-        (SELECT ((\(billable)) * f.inp + \(a).output_tokens * f.outp
-               + \(a).cache_read_tokens * f.cr + \(a).cache_creation_tokens * f.cw) / 1000000.0
+                                      billable: String, multiplier: String, perRequest: Bool) -> String {
+        let factor = { (m: Double) in perRequest ? " * " + CodexLongContext.multiplierSQL(row: a, tierFlag: "f.lc", m) : "" }
+        let inputFactor = factor(CodexLongContext.inputMultiplier), outputFactor = factor(CodexLongContext.outputMultiplier)
+        return """
+        (SELECT ((\(billable)) * f.inp\(inputFactor) + \(a).output_tokens * f.outp\(outputFactor)
+               + \(a).cache_read_tokens * f.cr\(inputFactor) + \(a).cache_creation_tokens * f.cw\(inputFactor)) / 1000000.0
                * \(multiplier)
           FROM \(fallbackTable) f WHERE f.model_id = \(normalizedModelSQL(modelCol)))
         """
@@ -499,9 +507,10 @@ public enum ModelPricing {
     ///    不同。model 是真实模型名但缺定价时必须保持 0 等补价。
     /// `hasRequestModel`：该表是否有 request_model 列。老库（以及只关心汇总的
     /// rollups 变体）可能没有，缺列会让 prepare 直接失败，故整支回落分支要能摘掉。
+    /// `perRequest`：一行是不是一次请求（明细 true、日汇总 false），见 priceByColumn。
     public static func costSQL(alias a: String, multiplier: String,
                                hasSemantics: Bool, hasFallbackTable: Bool,
-                               hasRequestModel: Bool) -> String {
+                               hasRequestModel: Bool, perRequest: Bool) -> String {
         let stored = "CAST(\(a).total_cost_usd AS REAL)"
         // 兜底表没建成时退化成「库里有多少算多少」。必须显式退化：costSQL 里的
         // 相关子查询在 prepare 阶段就要解析表名，表不存在会让**每一条**查询
@@ -509,12 +518,15 @@ public enum ModelPricing {
         guard hasFallbackTable else { return "CASE WHEN \(stored) > 0 THEN \(stored) ELSE 0 END" }
 
         let billable = billableInputSQL(a, hasSemantics: hasSemantics)
-        let byPricing = priceByColumn(a, "\(a).pricing_model", billable: billable, multiplier: multiplier)
-        let byModel = priceByColumn(a, "\(a).model", billable: billable, multiplier: multiplier)
+        let price = { (column: String) in
+            priceByColumn(a, "\(a).\(column)", billable: billable, multiplier: multiplier, perRequest: perRequest)
+        }
+        let byPricing = price("pricing_model")
+        let byModel = price("model")
         // model 也是占位时才回落 request_model（且要求两者不同）。
         let modelLeg: String
         if hasRequestModel {
-            let byRequest = priceByColumn(a, "\(a).request_model", billable: billable, multiplier: multiplier)
+            let byRequest = price("request_model")
             modelLeg = """
             COALESCE(\(byModel),
                      CASE WHEN \(isPlaceholderSQL("\(a).model"))
@@ -550,15 +562,16 @@ public enum ModelPricing {
 
     /// 单行补算（面板明细表用）：db 成本为 0 时按内置表算出四个分项与总价，
     /// 返回 nil 表示保持原值（倍率为 0 的免费行，或内置表也没有该模型）。
-    /// `multiplier` 按 `CostMultiplier.value` 读出；`billableInput` 由调用方按 `billableInputSQL` 同一口径算好传入。
+    /// `multiplier` 按 `CostMultiplier.value` 读出；`billableInput` 由调用方按 `billableInputSQL` 同一口径算好传入；
+    /// `inputTokens` 是库里那一列的原值（含缓存），只用来比 Codex 长上下文的门槛。
     public static func backfilledCosts(
-        model: String, multiplier: Double,
+        appType: String, model: String, multiplier: Double, inputTokens: Int64,
         billableInput: Int64, output: Int64, cacheRead: Int64, cacheCreation: Int64
     ) -> (input: String, output: String, cacheRead: String, cacheCreation: String, total: String)? {
         // 倍率 0 = 免费，总价本来就是 0，不是缺价：不补（对齐上游 v4.0.36 跳过零倍率行的补价）。
         guard multiplier != 0, let p = lookup(model) else { return nil }
-        let c = PricingTable.Price(p).cost(input: billableInput, output: output,
-                                           cacheRead: cacheRead, cacheCreation: cacheCreation)
+        let price = CodexLongContext.price(PricingTable.Price(p), appType: appType, model: model, inputTokens: inputTokens)
+        let c = price.cost(input: billableInput, output: output, cacheRead: cacheRead, cacheCreation: cacheCreation)
         return (Fmt.usd6(c.input), Fmt.usd6(c.output), Fmt.usd6(c.cacheRead), Fmt.usd6(c.cacheCreation),
                 Fmt.usd6((c.input + c.output + c.cacheRead + c.cacheCreation) * multiplier))
     }

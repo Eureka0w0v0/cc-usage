@@ -181,8 +181,8 @@ extension UsageStore {
                 pricingModel: col.textOpt(.pricingModel), model: col.text(.model),
                 requestModel: col.textOpt(.requestModel)),
               let backfilled = ModelPricing.backfilledCosts(
-                model: effective, multiplier: CostMultiplier.value(col.text(.costMultiplier)),
-                billableInput: col.int(.billableInput),
+                appType: col.text(.appType), model: effective, multiplier: CostMultiplier.value(col.text(.costMultiplier)),
+                inputTokens: inTok, billableInput: col.int(.billableInput),
                 output: outTok, cacheRead: crTok, cacheCreation: ccTok) else { return stored }
         return backfilled
     }

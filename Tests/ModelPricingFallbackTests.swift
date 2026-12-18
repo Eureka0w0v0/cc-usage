@@ -223,6 +223,39 @@ final class ModelPricingFallbackTests: XCTestCase {
         }
     }
 
+    // 上游 v4.0.51 ~ v4.0.57 的新收录与改价，2026-12-18 对照各家官方定价页核过：
+    // - Claude Mythos 5.2：同 Fable 5.2，$8 / $40 / $0.20 / $10（之前放在本地先行区，上游 v4.0.52 收录后删掉本地行）。
+    // - GPT-6.3 Astra：272K 以内 $8 / $40 / $0.40、缓存写入 $10（30 分钟档）；超过 272K 的加价见 CodexLongContextTests。
+    // - Mistral Large 4 $0.7 / $2.1 / $0.07；MiniMax-M4-Highspeed $1.60 / $6.20 / $0.10；DeepSeek V4.1 Flash 的两个快照同 V4.1 Flash。
+    // - StepFun 国际站：Step 5 和 Step 5 Preview $1.00 / $2.70 / $0.10，Step 3.7 Flash $0.20 / $1.15 / $0.04（之前是人民币价折算）。
+    // - 阿里国际站挂牌价：之前几行录的是 OpenRouter 折扣价。缓存写入按显式缓存 1.25 倍。缓存读：qwen3.7-max / 3.7-plus /
+    //   3-coder-flash 按隐式缓存 20%；3.6-plus / 3.6-flash / 3.5-plus 上游录的是显式命中价 10%（官方隐式缓存是 20%），照上游走。
+    //   qwen4-35b-a3b 的缓存价官方页没写，没核到。
+    // 负责杀的变异体：漏同步新收录的行；改价的行还停在折扣价 / 折算价。
+    func testBuiltinTableHasV4057PricesAtOfficialPrices() {
+        let expected: [String: (Double, Double, Double, Double)] = [
+            "claude-mythos-5-2": (8, 40, 0.20, 10),
+            "gpt-6.3-astra": (8, 40, 0.40, 10),
+            "mistral-large-4": (0.7, 2.1, 0.07, 0),
+            "minimax-m4-highspeed": (1.6, 6.2, 0.1, 0),
+            "deepseek-v4.1-flash-1214": (0.3, 1.2, 0.006, 0),
+            "step-5": (1, 2.7, 0.1, 0),
+            "step-5-preview": (1, 2.7, 0.1, 0),
+            "step-3.7-flash": (0.2, 1.15, 0.04, 0),
+            "qwen3.7-max": (2.5, 7.5, 0.5, 3.125),
+            "qwen3.7-plus": (0.4, 1.6, 0.08, 0.5),
+            "qwen3.6-plus": (0.5, 3, 0.05, 0.625),
+            "qwen3.6-flash": (0.25, 1.5, 0.025, 0.3125),
+            "qwen3.5-plus": (0.4, 2.4, 0.04, 0.5),
+            "qwen3-coder-flash": (0.3, 1.5, 0.06, 0.375),
+        ]
+        for (id, p) in expected {
+            guard let row = ModelPricing.upstream[id] else { XCTFail("内置表缺少 \(id)"); continue }
+            XCTAssertEqual(row.input, p.0, id); XCTAssertEqual(row.output, p.1, id)
+            XCTAssertEqual(row.cacheRead, p.2, id); XCTAssertEqual(row.cacheCreation, p.3, id)
+        }
+    }
+
     // 本地先行区只在上游 seed 缺席时存在：上游收录后本用例报红，提醒把本地行删掉
     //（否则同一 id 两处各一份，下次改价容易漏）。顺带锁住「合并没把任何一边丢掉」。
     // 负责杀的变异体：table 只取 upstream 忘了 merge / localExtras 里塞了上游已有的 id。

@@ -52,9 +52,9 @@ final class CostMultiplierTests: XCTestCase {
     }
 
     private func insert(_ id: String, multiplier: String, at t: Int64) throws {
-        // gpt-6.2-sol：$2 / $10 每百万（内置表），库里成本记 0，等兜底补价。
+        // gpt-6.2-sol：$2 / $10 每百万（内置表），库里成本记 0，等兜底补价。输入留在 272K 以内，不掺进长上下文价。
         try Fixture.insertLog(dbPath, id: id, app: "codex", model: "gpt-6.2-sol",
-                              input: 1_000_000, output: 100_000, cost: 0, createdAt: t,
+                              input: 200_000, output: 100_000, cost: 0, createdAt: t,
                               dataSource: "proxy", providerId: "relay", semantics: 2)
         try Fixture.exec(dbPath, "UPDATE proxy_request_logs SET cost_multiplier = '\(multiplier)' WHERE request_id = '\(id)'")
     }
@@ -63,7 +63,7 @@ final class CostMultiplierTests: XCTestCase {
     // 负责杀的变异体：只修了一处（汇总或请求日志仍把 0 当 1 倍）/ 请求日志对零倍率行仍去补价。
     func testZeroMultiplierRowsStayFreeInAggregatesAndRequestLogs() throws {
         let t = Fixture.ts(2026, 11, 20, 12)
-        let full = 1.0 * 2 + 0.1 * 10   // 1M 输入 × $2 + 0.1M 输出 × $10
+        let full = 0.2 * 2 + 0.1 * 10   // 0.2M 输入 × $2 + 0.1M 输出 × $10
         let rows: [(id: String, multiplier: String, expected: Double)] = [
             ("free", "0", 0), ("free-dotted", "0.0", 0), ("half", "0.5", full / 2),
             ("garbled", "abc", full), ("empty", "", full), ("one", "1.0", full),
