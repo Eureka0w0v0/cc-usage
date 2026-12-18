@@ -79,7 +79,7 @@ extension UsageStore {
     static func dedupAppTypeMatch(_ left: String, _ right: String) -> String {
         "\(left) IN (\(right), CASE WHEN \(right)='claude' THEN 'claude-desktop' ELSE \(right) END)"
     }
-    // ── 速度 / 首字（对齐 usage_stats.rs v4.0.12 的四个 *_eligible_sql，别名 l）──
+    // ── 速度 / 首字（对齐 usage_stats.rs 的四个 *_eligible_sql，别名 l；v4.0.41 之后 d4290287b 加了 2xx 和速度上限）──
     // 会话日志导入的行也可能有首字（按时间戳推出来的），所以先按来源分开，不能只看有没有首字。
 
     /// 精确速度的输出门槛（SPEED_MIN_OUTPUT_TOKENS）：工具调用这类短输出不算速度。
@@ -90,20 +90,25 @@ extension UsageStore {
     static let speedEstimateMinOutputTokens: Int64 = 200
     /// 估算速度的耗时门槛（SPEED_ESTIMATE_MIN_DURATION_MS）：不到 1 秒多半是起点取晚了。
     static let speedEstimateMinDurationMs: Int64 = 1000
+    /// 速度上限 tok/s（SPEED_MAX_TPS）：超过的样本是整包突发或异常计时（整段工具调用末帧一次吐出），不算速度。
+    static let speedMaxTps: Int64 = 10_000
     private static let dataSourceL = "COALESCE(l.data_source,'proxy')"
-    /// 精确速度：路由记的、有首字、输出够长、生成窗口（耗时 − 首字）够长。
-    static let speedEligibleL = "\(dataSourceL) = 'proxy' AND l.first_token_ms IS NOT NULL"
+    private static let successL = "l.status_code >= 200 AND l.status_code < 300"
+    /// 精确速度：路由记的、成功、有首字（不为负）、输出够长、生成窗口（耗时 − 首字）够长、不超过速度上限。
+    static let speedEligibleL = "\(dataSourceL) = 'proxy' AND \(successL)"
+        + " AND l.first_token_ms IS NOT NULL AND l.first_token_ms >= 0"
         + " AND l.output_tokens >= \(speedMinOutputTokens)"
-        + " AND l.latency_ms - l.first_token_ms >= \(speedMinGenerationMs)"
-    /// 估算速度：会话日志导入、输出够长、估算耗时够长；按整段耗时算，不减推出来的首字。
-    static let speedEstimateEligibleL = "\(dataSourceL) <> 'proxy'"
+        + " AND (l.latency_ms - l.first_token_ms) >= \(speedMinGenerationMs)"
+        + " AND l.output_tokens * 1000 <= \(speedMaxTps) * (l.latency_ms - l.first_token_ms)"
+    /// 估算速度：会话日志导入、成功、输出够长、估算耗时够长、不超过速度上限；按整段耗时算，不减推出来的首字。
+    static let speedEstimateEligibleL = "\(dataSourceL) <> 'proxy' AND \(successL)"
         + " AND l.output_tokens >= \(speedEstimateMinOutputTokens)"
         + " AND l.latency_ms >= \(speedEstimateMinDurationMs)"
+        + " AND l.output_tokens * 1000 <= \(speedMaxTps) * l.latency_ms"
     /// 精确首字：路由记的、成功、有首字计时（流式请求）。
-    static let firstTokenEligibleL = "\(dataSourceL) = 'proxy' AND l.first_token_ms IS NOT NULL"
-        + " AND l.status_code >= 200 AND l.status_code < 300"
-    /// 估算首字：会话日志导入、导入时按时间戳推出了首字的行。
-    static let estFirstTokenEligibleL = "\(dataSourceL) <> 'proxy' AND l.first_token_ms IS NOT NULL"
+    static let firstTokenEligibleL = "\(dataSourceL) = 'proxy' AND l.first_token_ms IS NOT NULL AND \(successL)"
+    /// 估算首字：会话日志导入、成功、导入时按时间戳推出了首字的行。
+    static let estFirstTokenEligibleL = "\(dataSourceL) <> 'proxy' AND l.first_token_ms IS NOT NULL AND \(successL)"
     /// 明细子查询里的四个速度累计列，列序固定：精确输出、精确生成窗口、估算输出、估算耗时。
     static let speedSumsL = """
         COALESCE(SUM(CASE WHEN \(speedEligibleL) THEN l.output_tokens ELSE 0 END), 0) AS speed_output,

@@ -3,9 +3,9 @@ import Foundation
 /// 统计表的纯聚合：叠加行按行身份汇总、估出的首字并进样本、取中位数。不碰库，查询在 UsageStore+Stats。
 enum OverlayStats {
     /// 叠加行按统计表的行身份汇总。成功只认 2xx（OMP 的中断 / 报错请求是 499 / 500）；计时是叠加层现场估的（或 OMP 自己记的），
-    /// 非路由来源一律按估算口径：耗时之和进平均耗时；够门槛的（输出 ≥ 200、耗时 ≥ 1s，同 speedEstimateEligibleL）
-    /// 进估算速度；推出了首字的进估算首字中位数（同 estFirstTokenEligibleL）。没有计时的行（耗时 0）只算请求数、
-    /// Tokens、成本，平均耗时里按 0 计——与库里没有计时的行同一口径。
+    /// 非路由来源一律按估算口径：耗时之和进平均耗时；成功、够门槛（输出 ≥ 200、耗时 ≥ 1s）、不超过 10,000 tok/s 的
+    /// 进估算速度（同 speedEstimateEligibleL）；成功、推出了首字的进估算首字中位数（同 estFirstTokenEligibleL）。
+    /// 没有计时的行（耗时 0）只算请求数、Tokens、成本，平均耗时里按 0 计——与库里没有计时的行同一口径。
     struct Group {
         /// 供应商分组用的身份与展示名，取这组第一条叠加行的。
         var providerId = ""
@@ -28,12 +28,13 @@ enum OverlayStats {
             tokens += r.realTotalTokens
             cost += r.totalCost
             latencySum += r.latencyMs
-            if r.output >= UsageStore.speedEstimateMinOutputTokens,
-               r.latencyMs >= UsageStore.speedEstimateMinDurationMs {
+            if r.isSuccess, r.output >= UsageStore.speedEstimateMinOutputTokens,
+               r.latencyMs >= UsageStore.speedEstimateMinDurationMs,
+               r.output * 1000 <= UsageStore.speedMaxTps * r.latencyMs {
                 estOutputTokens += r.output
                 estDurationMs += r.latencyMs
             }
-            if let ms = r.firstTokenMs { firstTokens.append(max(0, ms)) }
+            if r.isSuccess, let ms = r.firstTokenMs { firstTokens.append(max(0, ms)) }
             cache.add(CacheTotals(readTokens: r.cacheRead, cacheableInputTokens: r.input + r.cacheCreation + r.cacheRead))
         }
 

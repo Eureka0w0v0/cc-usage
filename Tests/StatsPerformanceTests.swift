@@ -69,6 +69,64 @@ final class StatsPerformanceTests: XCTestCase {
         }
     }
 
+    /// 速度只算成功（2xx）的请求，超过 10,000 tok/s 的样本剔除（整包突发、异常计时），正好等于上限的算进去；精确速度的
+    /// 首字不能是负数（上游 d4290287b 的 SPEED_MAX_TPS 与 status / cap 守卫）。
+    /// 杀变异体：不看状态码（P2、S2 混进来）/ 不设上限（P3、S3 混进来）/ 上限写成严格小于（P4、S4 被剔除）/
+    /// 不看首字正负（P5 混进来）。
+    func testSpeedNeedsSuccessAndAtMostTenThousandTokensPerSecond() throws {
+        try log("P1", source: "proxy", output: 300, latency: 2500, firstToken: 500)              // 150 tok/s
+        try log("P2", source: "proxy", output: 300, latency: 2500, firstToken: 500, status: 500)
+        try log("P3", source: "proxy", output: 1001, latency: 1100, firstToken: 1000)            // 10,010 tok/s
+        try log("P4", source: "proxy", output: 1000, latency: 1100, firstToken: 1000)            // 正好 10,000
+        try log("P5", source: "proxy", output: 300, latency: 2500, firstToken: -5)
+        try log("S1", source: "session_log", output: 400, latency: 4000, firstToken: nil)        // 100 tok/s
+        try log("S2", source: "session_log", output: 400, latency: 4000, firstToken: nil, status: 499)
+        try log("S3", source: "session_log", output: 20_001, latency: 2000, firstToken: nil)     // 10,000.5 tok/s
+        try log("S4", source: "session_log", output: 20_000, latency: 2000, firstToken: nil)     // 正好 10,000
+
+        let perfs = [try XCTUnwrap(store.providerStats(window).first).performance,
+                     try XCTUnwrap(store.modelStats(window).first).performance]
+        for perf in perfs {
+            XCTAssertEqual(perf.speedOutputTokens, 300 + 1000)
+            XCTAssertEqual(perf.speedGenerationMs, 2000 + 100)
+            XCTAssertEqual(perf.estSpeedOutputTokens, 400 + 20_000)
+            XCTAssertEqual(perf.estSpeedDurationMs, 4000 + 2000)
+        }
+    }
+
+    /// 估算首字的中位数同样只取成功的请求（上游 est_first_token_eligible_sql 加了 2xx）。
+    /// 杀变异体：估算首字不看状态码（中位数变成 [50, 1000, 3000] 的 1000）。
+    func testEstimatedFirstTokenMedianNeedsSuccess() throws {
+        try log("s1", source: "session_log", output: 10, latency: 9000, firstToken: 1000)
+        try log("s2", source: "session_log", output: 10, latency: 9000, firstToken: 3000)
+        try log("s3", source: "session_log", output: 10, latency: 9000, firstToken: 50, status: 500)
+        let perfs = [try XCTUnwrap(store.providerStats(window).first).performance,
+                     try XCTUnwrap(store.modelStats(window).first).performance]
+        for perf in perfs { XCTAssertEqual(perf.estFirstTokenMedianMs, 2000) }
+    }
+
+    /// 叠加行（还没入库的会话日志）同一套口径：失败的请求（OMP 的 499 / 500）不进估算速度和估算首字，
+    /// 超过 10,000 tok/s 的不进估算速度。
+    /// 杀变异体：叠加行不看状态码 / 不设上限（与库里的行口径不一致）。
+    func testOverlayRowsFollowTheSameSpeedGuards() {
+        func row(_ id: String, output: Int64, latency: Int64, firstToken: Int64?, status: Int64 = 200) -> OverlayRow {
+            OverlayRow(requestId: id, model: "m", createdAt: 1, input: 1, output: output, cacheRead: 0, cacheCreation: 0,
+                       inputCost: 0, outputCost: 0, cacheReadCost: 0, cacheCreationCost: 0, totalCost: 0,
+                       hasStopReason: true, sourceFile: "f", appType: "omp", providerId: "p", providerName: "p",
+                       dataSource: "omp_session", latencyMs: latency, firstTokenMs: firstToken, statusCode: status)
+        }
+        let groups = OverlayStats.group([
+            row("ok", output: 400, latency: 4000, firstToken: 1000),
+            row("failed", output: 400, latency: 4000, firstToken: 50, status: 499),
+            row("burst", output: 20_001, latency: 2000, firstToken: 3000),
+            row("edge", output: 20_000, latency: 2000, firstToken: nil),
+        ], by: { _ in "k" })
+        let g = groups["k"]
+        XCTAssertEqual(g?.estOutputTokens, 400 + 20_000)
+        XCTAssertEqual(g?.estDurationMs, 4000 + 2000)
+        XCTAssertEqual(g?.firstTokens.sorted(), [1000, 3000])
+    }
+
     /// Antigravity（agy_session）和其余会话日志一样走估算口径（上游 v4.0.40 #9858 撤回了 #9788）：它的 output_tokens
     /// 含隐藏思考，首字含第一段可见内容之前的思考时长，扣掉首字只剩很短的流式窗口，速度会虚高几个数量级。
     /// 向量照搬上游 test_agy_session_includes_first_token_in_speed_duration。
