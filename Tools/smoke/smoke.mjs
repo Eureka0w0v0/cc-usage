@@ -35,7 +35,8 @@ async function invoke(message) {
     return JSON.stringify({ result: null });
   }
   if (cmd === "get_settings") return JSON.stringify({ result: {} });
-  const reply = await native(message);
+  if (cmd === "get_quota") args.nowMs = statSync(join(frozen, "db/live.db")).mtimeMs;   // 重置时刻跟着页面时钟走
+  const reply = await native({ cmd, args });
   if (JSON.parse(reply).error) failures.push(`bridge ${cmd}: ${reply.slice(0, 200)}`);
   return reply;
 }
@@ -146,20 +147,32 @@ const waitFor = async (expression, label, ms = 15000) => {
   }
   failures.push(`等不到：${label}`);
 };
-/** 按元素中心坐标点（Radix 认 pointer 事件，el.click() 不一定够）。 */
-const clickText = async (selector, text) => {
+/** 选择器命中、文字以 text 开头的第一个元素滚进视野后的中心坐标；找不到记一条失败。 */
+const centerOf = async (selector, text = "") => {
   const box = await evaluate(`(() => {
     const el = [...document.querySelectorAll(${JSON.stringify(selector)})]
       .find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)}));
     if (!el) return null;
+    el.scrollIntoView({ block: "nearest" });
     const r = el.getBoundingClientRect();
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
   })()`);
-  if (!box) { failures.push(`找不到 ${selector}「${text}」`); return false; }
+  if (!box) failures.push(`找不到 ${selector}「${text}」`);
+  return box;
+};
+/** 按元素中心坐标点（Radix 认 pointer 事件，el.click() 不一定够）。 */
+const clickText = async (selector, text) => {
+  const box = await centerOf(selector, text);
+  if (!box) return false;
   for (const type of ["mousePressed", "mouseReleased"]) {
     await page("Input.dispatchMouseEvent", { type, ...box, button: "left", clickCount: 1 });
   }
   return true;
+};
+const expectEqual = (actual, expected, label) => {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    failures.push(`${label}：得到 ${JSON.stringify(actual)}，应为 ${JSON.stringify(expected)}`);
+  }
 };
 
 await page("Page.navigate", { url: `http://127.0.0.1:${port}/` });
@@ -169,6 +182,11 @@ await sleep(1500);
 // 时钟钉在冻结时刻（见上），默认的「今天」范围里就有行。
 const report = {};
 report.buttons = await evaluate(`[...document.querySelectorAll("button,[role=tab]")].map((b) => b.textContent.trim()).filter(Boolean).slice(0, 40)`);
+// 界面文字来自语言包：没等它就渲染的话，这里会是 nav.usage 这样的键名
+expectEqual(await evaluate(`document.querySelector("h1")?.textContent.trim()`), "Usage", "页头标题");
+// 额度徽标的节奏线：三档各一种节奏，没有重置时刻的 Opus 不画
+report.pace = await evaluate(`[...document.querySelectorAll("[data-pace-marker]")].map((e) => e.dataset.paceMarker)`);
+expectEqual(report.pace, ["behind", "ahead", "fast"], "额度节奏线");
 await shot("01-initial");
 for (const [name, text] of [["02-logs", "Request Logs"], ["03-providers", "Provider"], ["04-models", "Model"]]) {
   await clickText('[role="tab"]', text);
@@ -179,7 +197,53 @@ for (const [name, text] of [["02-logs", "Request Logs"], ["03-providers", "Provi
     rows: await evaluate(`document.querySelectorAll("tbody tr").length`),
   };
   if (!report[name].rootHasContent) failures.push(`${text} 页签白屏`);
+  if (name === "02-logs") continue;
+  // 点表头换列排序，再点反过来
+  const sorted = `document.querySelector('[role="tabpanel"] th[aria-sort]')`;
+  for (const direction of ["descending", "ascending"]) {
+    await clickText('[role="tabpanel"] th button', "Cost");
+    await sleep(200);
+    expectEqual(await evaluate(`[${sorted}?.textContent.trim(), ${sorted}?.getAttribute("aria-sort")]`), ["Cost", direction], `${text} 按成本排序`);
+  }
 }
+
+// 请求日志：鼠标停在模型名上，显示这条请求的思考强度（冻结日志里最近的请求都记了）
+await clickText('[role="tab"]', "Request Logs");
+await sleep(800);
+const modelCell = await centerOf("tbody tr td:nth-child(4) span");
+if (modelCell) {
+  await page("Input.dispatchMouseEvent", { type: "mouseMoved", ...modelCell });
+  await waitFor(`document.body.innerText.includes("Reasoning Effort")`, "模型名悬停里的思考强度", 3000);
+  await shot("06-effort-hover");
+  await page("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5 });
+}
+
+// 热力图：点有数据的最后一天展开明细，再把那天应用到筛选
+const lastDay = await evaluate(`(() => {
+  const cells = [...document.querySelectorAll("[data-day-key]")].filter((c) => !/: 0 tokens/.test(c.getAttribute("aria-label")));
+  return cells.at(-1)?.dataset.dayKey ?? null;
+})()`);
+if (!lastDay) failures.push("热力图没有一天有数据");
+else {
+  await clickText(`[data-day-key="${lastDay}"]`, "");
+  await waitFor(`document.querySelector('[data-testid="usage-heatmap-drawer"]')?.dataset.state === "open"`, "热力图明细抽屉");
+  await sleep(800);
+  await shot("07-heatmap-day");
+  const before = await evaluate(`document.querySelector("#main-content").previousElementSibling.querySelector("button").textContent.trim()`);
+  await clickText('[data-testid="usage-heatmap-drawer"] button', "Apply to filter");
+  await sleep(800);
+  report.rangeAfterApply = await evaluate(`document.querySelector("#main-content").previousElementSibling.querySelector("button").textContent.trim()`);
+  if (before === report.rangeAfterApply) failures.push("「Apply to filter」没有改变时间范围");
+  await shot("08-range-applied");
+}
+
+// 最小窗口（1060 宽）下页头和范围栏不溢出
+await page("Emulation.setDeviceMetricsOverride", { width: 1060, height: 700, deviceScaleFactor: 1, mobile: false });
+await sleep(600);
+expectEqual(await evaluate(`[...document.querySelectorAll("header, #main-content")].filter((e) => e.scrollWidth > e.clientWidth + 1).length`), 0, "最小窗口横向溢出");
+await shot("09-min-window");
+await page("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+await sleep(400);
 
 // 请求详情抽屉（get_request_detail）：回到请求日志，点第一行的时间。
 await clickText('[role="tab"]', "Request Logs");

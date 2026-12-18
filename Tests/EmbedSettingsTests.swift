@@ -25,6 +25,19 @@ final class EmbedSettingsTests: XCTestCase {
         XCTAssertEqual(Set(out.keys), ["visibleApps"])
     }
 
+    // 应用码片按「应用」页拖出来的顺序排（上游 v4.0.43 `7fe930858`）：settings.json 的 appOrder，字符串数组，只读镜像。
+    // 负责杀的变异体：不带 appOrder / 混进去的非字符串没丢掉 / 形状不对时给了空数组（前端会当成用户清空了顺序）。
+    func testAppOrderIsMirroredAsStrings() {
+        func order(_ json: String) -> [String]? {
+            EmbedSettings.compose(usageDisplayJSON: nil, ccSwitchSettings: data(json))["appOrder"] as? [String]
+        }
+        XCTAssertEqual(order(#"{"appOrder":["codex","claude","pi"]}"#), ["codex", "claude", "pi"])
+        XCTAssertEqual(order(#"{"appOrder":["codex",3,null,"claude"]}"#), ["codex", "claude"])
+        XCTAssertNil(order(#"{"appOrder":"codex"}"#))
+        XCTAssertNil(order(#"{"appOrder":[1,2]}"#))
+        XCTAssertNil(order(#"{"appOrder":[]}"#))
+    }
+
     // 显示设置只放行上游认的两个键；值类型不对的丢掉；什么都不剩就整个不给（前端按默认）。
     // 负责杀的变异体：不过滤未知键 / 列显隐不校验布尔值。
     func testUsageDisplayIsWhitelisted() {

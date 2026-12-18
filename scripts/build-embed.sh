@@ -21,7 +21,7 @@ ROOT=$(pwd)
 CC_SWITCH_DIR="${CC_SWITCH_DIR:-$ROOT/../cc-switch}"
 # 面板桥接层验证过的上游提交（升级上游后先回归再更新此值）。
 # The upstream commit this embed bridge was last verified against.
-CC_SWITCH_REF="${CC_SWITCH_REF:-f19a9d4f4f08bda03106a7be87c77cbcdf55b019}"   # v4.0.40
+CC_SWITCH_REF="${CC_SWITCH_REF:-23b86b1d6a3356563d7b19ef60ee845de031a9e1}"   # v4.0.57 + 9 个提交（12-18 的 main，含 #8220 每条请求的思考强度）
 
 if [ ! -d "$CC_SWITCH_DIR/src" ]; then
   echo "❌ 未找到 cc-switch 源码（${CC_SWITCH_DIR}）。先执行 / clone it first:"

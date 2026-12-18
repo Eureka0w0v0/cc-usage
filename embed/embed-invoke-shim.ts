@@ -95,9 +95,12 @@ function mockInvoke(cmd: string, args?: InvokeArgs): unknown {
       return null;
     }
     case "get_settings": {
-      // 原生拼的是 { usageDisplay（本应用存的 JSON）, visibleApps（cc-switch settings.json） }
+      // 原生拼的是 { usageDisplay（本应用存的 JSON）, visibleApps / appOrder（cc-switch settings.json） }
       const raw = mockSettings.get("usageDisplay");
-      return typeof raw === "string" ? { usageDisplay: JSON.parse(raw) } : {};
+      const appOrder = ["codex", "claude-desktop", "claude", "agy"];
+      return typeof raw === "string"
+        ? { appOrder, usageDisplay: JSON.parse(raw) }
+        : { appOrder };
     }
     case "get_init_error":
       return null;
@@ -113,13 +116,22 @@ function mockInvoke(cmd: string, args?: InvokeArgs): unknown {
 // 顺序与 name 对齐 ClaudeQuotaParser.knownTiers；模型专属档取自新版 `limits[]`，
 // 这里带上 fable/opus 是为了让预览能看到按需出现的那几个徽标（sonnet 故意缺席，
 // 用来确认「没数据就不渲染」这条确实生效）。
+// 四档正好是四种节奏：5H 时间过了 60%、用了 42%（宽裕）；Week 过了 70%、用了 78%（偏快）；Fable 过了 70%、用了 95%
+// （极快）；Opus 过了 70%、用了 70.5%（持平）。
 function mockQuota() {
   const iso = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
+  const tier = (name: string, utilization: number, resetsInHours: number) => ({
+    name,
+    utilization,
+    resetsAt: iso(resetsInHours),
+    planLabel: "Ultra",
+    queriedAt: Date.now() - 60_000,
+  });
   return [
-    { name: "five_hour", utilization: 42, resetsAt: iso(2), planLabel: "Max 20x" },
-    { name: "seven_day", utilization: 78, resetsAt: iso(50), planLabel: "Max 20x" },
-    { name: "seven_day_fable", utilization: 12, resetsAt: iso(50), planLabel: "Max 20x" },
-    { name: "seven_day_opus", utilization: 47.5, resetsAt: iso(50), planLabel: "Max 20x" },
+    tier("five_hour", 42, 2),
+    tier("seven_day", 78, 50),
+    tier("seven_day_fable", 95, 50),
+    tier("seven_day_opus", 70.5, 50),
   ];
 }
 
@@ -226,7 +238,10 @@ function mockRequestLogs() {
   });
   const data = [
     row("session:pending", "Claude (Session)", "session_log", 640, 0, undefined, 30),
-    row("session:imported", "Claude (Session)", "session_log", 820, 16_400, 2_100, 400),
+    {
+      ...row("session:imported", "Claude (Session)", "session_log", 820, 16_400, 2_100, 400),
+      reasoningEffort: "max",
+    },
     row("proxy-1", "PackyCode", "proxy", 900, 9_800, 1_150, 900),
     {
       ...row("agy:s1:3", "Antigravity (Session)", "agy_session", 300, 0, undefined, 1500),

@@ -1,7 +1,8 @@
 /**
- * Embed 入口：把 cc-switch v4.0.20 的用量页（只读精简版）跑在 CC Usage 主窗口的 WKWebView 里。
+ * Embed 入口：把 cc-switch 的用量页（只读精简版）跑在 CC Usage 主窗口的 WKWebView 里。上游版本见 build-embed.sh 的
+ * CC_SWITCH_REF（现在是 v4.0.57 之后的 main，带每条请求的思考强度）。
  *
- * 照 src/components/usage/UsageDashboard.tsx（v4.0.20，#8711 重排之后）改写：页头 → 范围栏（时间 → 应用 →
+ * 照 src/components/usage/UsageDashboard.tsx（v4.0.20 #8711 重排之后的布局，之后逐版跟进）改写：页头 → 范围栏（时间 → 应用 →
  * 供应商 / 模型级联菜单）→ 概览面板（指标条 + 图表，点指标换图表画的指标）→ 明细面板（请求日志 / 供应商 /
  * 模型三个页签，带数量）→ 点一条请求看详情。与上游的差异：
  * - 只读：不要同步按钮、用量设置抽屉（数据来源 / 显示 / 定价）、重建 Codex、空状态——它们都会写
@@ -9,8 +10,10 @@
  * - 页头右侧：CC Usage 自己的刷新间隔（关 / 5 / 10 / 30 / 60 秒，默认 5 秒，存原生 UserDefaults、和菜单栏
  *   同步）、趋势图样式（柱形 / 面积；上游放在设置抽屉的「显示」里，我们没有抽屉）、官方额度徽标；
  * - 热力图常驻（2026-10-10 用户选定）：非「全部」范围时在趋势图下方，「全部」范围只显示热力图；
- * - 显示设置（请求日志列显隐、图表样式）存本应用的 UserDefaults，应用码片按 cc-switch「应用」页的显示设置
- *   过滤（原生 get_settings 只读镜像 settings.json 的 visibleApps）；
+ * - 额度徽标带时间节奏线（上游 v4.0.52 #10388 的 QuotaMeter，直接用它的组件和算法），上游的节奏文字徽标没放，悬停可见；
+ * - 显示设置（请求日志列显隐、图表样式）存本应用的 UserDefaults，应用码片按 cc-switch「应用」页的显示设置过滤、
+ *   按那里拖出来的顺序排（原生 get_settings 只读镜像 settings.json 的 visibleApps / appOrder；上游还会把装了的应用
+ *   排前面，要逐个探测本机命令，这里不做）；
  * - 记住的选择（时间范围、页签、指标、每页条数）：上游记在 localStorage，WKWebView 的 file:// localStorage
  *   不保证跨启动保留 → 渲染前从原生灌回 localStorage，之后每次改写同时写原生；
  * - 刷新：子组件都不轮询（refreshIntervalMs=0），这里按间隔统一失效重查（原生每次查询都会顺带续读会话日志
@@ -42,7 +45,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 
-import i18n from "@/i18n";
+import i18n, { i18nReady } from "@/i18n";
 import { queryClient } from "@/lib/query/queryClient";
 import { useSettingsQuery } from "@/lib/query";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -68,7 +71,15 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
+import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import type { AppId } from "@/lib/api/types";
+import { QuotaMeter } from "@/components/quota/QuotaMeter";
+import {
+  computeQuotaPace,
+  formatQuotaPaceHint,
+  tierWindowMs,
+  type QuotaPace,
+} from "@/components/quota/quotaPace";
 import type { Settings, UsageDisplaySettings } from "@/types";
 import {
   KNOWN_APP_TYPES,
@@ -232,6 +243,8 @@ type QuotaTierData = {
   utilization: number; // 0–100
   resetsAt?: string | null;
   planLabel?: string | null;
+  /** 读到这个数的时刻（毫秒）；旧快照没有 */
+  queriedAt?: number | null;
 };
 
 // 连续渐变配色：用量 0→100% 时色相从 140°(绿) 平滑过渡到 0°(红)，途中经过黄绿/黄/橙。
@@ -252,6 +265,22 @@ function quotaCountdown(resetsAt?: string | null): string | null {
   if (h > 24) return `${Math.floor(h / 24)}d${h % 24}h`;
   if (h > 0) return `${h}h${m}m`;
   return `${m}m`;
+}
+
+/**
+ * 这一档的时间节奏：按时间均匀用，读数那一刻该用到哪（上游 computeQuotaPace）。档位名和上游一致，周期时长由它按名字查；
+ * 没有重置时刻（还没开始用）、已经重置、认不出的档位返回 null，不画线。
+ */
+function quotaPace(tier: QuotaTierData): QuotaPace | null {
+  const resetMs = tier.resetsAt ? Date.parse(tier.resetsAt) : NaN;
+  if (!Number.isFinite(resetMs)) return null;
+  return computeQuotaPace({
+    left: 100 - Math.min(100, Math.max(0, tier.utilization)),
+    resetsAt: tier.resetsAt,
+    windowMs: tierWindowMs(tier.name, resetMs, tier.resetsAt),
+    queriedAt: tier.queriedAt,
+    display: "used",
+  });
 }
 
 // 轮询原生 get_quota。稳态节奏跟随面板刷新间隔（最低 5s；关闭自动刷新时回落 5 分钟），与菜单栏读同一份
@@ -305,12 +334,18 @@ const QUOTA_BADGES: { name: string; label: string; always: boolean }[] = [
 ];
 
 function QuotaBadge({ label, tier }: { label: string; tier?: QuotaTierData }) {
+  const { t } = useTranslation();
   const pct = tier ? Math.round(tier.utilization) : null;
-  const frac = tier ? Math.min(1, Math.max(0, tier.utilization / 100)) : 0;
   const color = tier ? quotaColor(tier.utilization) : undefined;
   const countdown = tier ? quotaCountdown(tier.resetsAt) : null;
+  const pace = tier ? quotaPace(tier) : null;
   const title = tier
-    ? [`${label} · ${pct}%`, countdown ? `resets in ${countdown}` : null, tier.planLabel || null]
+    ? [
+        `${label} · ${pct}%`,
+        formatQuotaPaceHint(t, pace),
+        countdown ? `resets in ${countdown}` : null,
+        tier.planLabel || null,
+      ]
         .filter(Boolean)
         .join(" · ")
     : `${label}: no data`;
@@ -328,10 +363,17 @@ function QuotaBadge({ label, tier }: { label: string; tier?: QuotaTierData }) {
         >
           {pct == null ? "—" : `${pct}%`}
         </span>
-        <div className="relative h-1.5 w-8 overflow-hidden rounded-full bg-subtle">
-          <div
-            className="absolute inset-y-0 left-0 rounded-full transition-[width]"
-            style={{ width: `${frac * 100}%`, backgroundColor: color ?? "transparent" }}
+        {/* 竖线 = 按时间均匀用该到的位置；填充越过它的那一段变橙（超 20 个点变红） */}
+        <div
+          className="w-12"
+          style={{ "--quota-fill": color ?? "transparent" } as React.CSSProperties}
+        >
+          <QuotaMeter
+            percent={tier?.utilization ?? 0}
+            fillClassName="bg-[var(--quota-fill)] transition-[width]"
+            trackClassName="bg-subtle"
+            display="used"
+            pace={pace}
           />
         </div>
       </div>
@@ -696,17 +738,27 @@ function EmbedUsagePanel() {
   );
 
   // ── 范围栏（照 v4.0.20）：时间排第一，图表和指标都跟着它 ─────────────────
-  // 只列 cc-switch「应用」页设为显示的应用；Claude Code 的用量在 Claude Desktop 显示时也算，
-  // DeepSeek Harness（Web 与 Desktop 的会话用量合并记在 dsh 下）在 Desktop 显示时也算，
-  // 当前选中的即使被隐藏也留着，免得筛选状态无处可见
+  // 按 cc-switch「应用」页拖出来的顺序，只列那里设为显示的应用；Claude Code 的用量在 Claude Desktop 显示时也算
+  // （排在两者里更靠前的位置），DeepSeek Harness（Web 与 Desktop 的会话用量合并记在 dsh 下）在 Desktop 显示时也算，
+  // 当前选中的即使被隐藏也留着，免得筛选状态无处可见（照上游 7fe930858 / 92597fa66，不含「装了的排前面」）
   const filterApps = useMemo(() => {
     const visible = { ...DEFAULT_VISIBLE_APPS, ...settings?.visibleApps };
-    return KNOWN_APP_TYPES.filter(
-      (app) =>
-        visible[app] || (app === "claude" && visible["claude-desktop"]) || app === appType,
-    );
-  }, [settings?.visibleApps, appType]);
-  const appFilterIndicator = useSlidingIndicator<HTMLDivElement>('[aria-pressed="true"]', appType);
+    const rank = new Map(orderAppIds(settings?.appOrder).map((app, index) => [app, index]));
+    const position = (apps: readonly AppId[]) =>
+      Math.min(...apps.map((app) => rank.get(app) ?? Infinity));
+    return KNOWN_APP_TYPES.flatMap((app) => {
+      const sourceApps: readonly AppId[] = app === "claude" ? ["claude", "claude-desktop"] : [app];
+      const shownApps = sourceApps.filter((id) => visible[id]);
+      if (shownApps.length === 0 && app !== appType) return [];
+      return [{ app, position: position(shownApps.length ? shownApps : sourceApps) }];
+    })
+      .sort((a, b) => a.position - b.position)
+      .map(({ app }) => app);
+  }, [settings?.visibleApps, settings?.appOrder, appType]);
+  const appFilterIndicator = useSlidingIndicator<HTMLDivElement>(
+    '[aria-pressed="true"]',
+    `${appType}:${filterApps.join(",")}`,
+  );
   const chipClass = (pressed: boolean) =>
     cn(
       "relative inline-flex h-[26px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[5px] px-2 text-body transition-colors duration-150",
@@ -985,6 +1037,7 @@ function EmbedUsagePanel() {
           providerName={providerName}
           model={model}
           refreshIntervalMs={0}
+          onApplyRange={applyRange}
         />
       </div>
     </section>
@@ -1025,10 +1078,12 @@ try {
 } catch {
   /* localStorage 不可用时忽略 */
 }
-void i18n.changeLanguage("en");
+// 语言包从 v4.0.41 起异步加载（单文件里已内联，几毫秒就绪）：不等它就渲染，首帧会露出 `usage.…` 这样的键名。
+// 加载失败也照常渲染（退化成键名），不能让整页白屏。
+const englishReady = i18nReady.then(() => i18n.changeLanguage("en")).catch(() => {});
 
 // 先从原生灌回记住的选择（最多等 400ms），再渲染：上游的 readRememberedChoice 是同步读 localStorage。
-void hydrateRememberedChoices(400).then(() => {
+void Promise.all([hydrateRememberedChoices(400), englishReady]).then(() => {
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <QueryClientProvider client={queryClient}>
