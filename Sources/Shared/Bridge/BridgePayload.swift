@@ -60,6 +60,7 @@ enum BridgePayload {
         if let v = r.durationMs { d["durationMs"] = v }
         if let v = r.errorMessage, !v.isEmpty { d["errorMessage"] = v }
         if let v = r.dataSource, !v.isEmpty { d["dataSource"] = v }
+        if let v = r.reasoningEffort, !v.isEmpty { d["reasoningEffort"] = v }
         return d
     }
 

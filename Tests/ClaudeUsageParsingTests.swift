@@ -41,6 +41,23 @@ final class ClaudeUsageParsingTests: XCTestCase {
         XCTAssertFalse(e.hasStop)
     }
 
+    /// 思考强度：逐轮覆盖（perTurnEffort）优先于请求默认值（effort），去空白后不空才算；不从 thinking token 数之类的地方猜。
+    /// 向量取自上游 claude_reasoning_effort 的用例（#8220），加几条边界。
+    /// 负责杀的变异体：两个字段的先后反了 / 空白当有值 / 不去空白 / 读了 message 里面的同名字段。
+    func testReasoningEffortPrefersThePerTurnOverride() throws {
+        func effort(_ fields: String) throws -> String? {
+            try XCTUnwrap(try entry(#"{"type":"assistant",\#(fields)"message":{"id":"m","effort":"inner","usage":{"output_tokens":1}}}"#))
+                .reasoningEffort
+        }
+        XCTAssertEqual(try effort(#""effort":"high","perTurnEffort":"max","#), "max")
+        XCTAssertEqual(try effort(#""effort":"low","perTurnEffort":null,"#), "low")
+        XCTAssertEqual(try effort(#""effort":"high","perTurnEffort":"  ","#), "high")
+        XCTAssertEqual(try effort(#""effort":" medium ","#), "medium")
+        XCTAssertNil(try effort(#""effort":" ","thinkingMetadata":{"maxThinkingTokens":10000},"#))
+        XCTAssertNil(try effort(#""effort":3,"#))
+        XCTAssertNil(try effort(""))
+    }
+
     func testRequestIdIsInUpstreamNamespace() {
         XCTAssertEqual(ClaudeUsage.requestId("msg_1"), "session:msg_1")
     }

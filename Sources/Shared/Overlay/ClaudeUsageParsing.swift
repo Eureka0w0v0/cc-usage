@@ -15,6 +15,8 @@ enum ClaudeUsage {
         /// 缓存写入里 1 小时那部分（对齐上游 claude_cache_creation_1h_tokens）
         var cacheCreation1h: Int64
         var hasStop: Bool
+        /// 这次请求的思考强度（low / medium / high / xhigh / max…），日志没写为 nil
+        var reasoningEffort: String? = nil
     }
 
     /// 与 cc-switch 补录时写的 request_id 同一命名空间（SESSION_REQUEST_ID_PREFIX + message.id）。
@@ -43,7 +45,18 @@ enum ClaudeUsage {
                      createdAt: (obj["timestamp"] as? String).flatMap(ISO8601Lenient.epochSeconds) ?? now(),
                      input: input, output: output, cacheRead: cacheRead, cacheCreation: cacheCreation,
                      cacheCreation1h: cacheCreation1h,
-                     hasStop: (message["stop_reason"] as? String) != nil)
+                     hasStop: (message["stop_reason"] as? String) != nil, reasoningEffort: reasoningEffort(obj))
+    }
+
+    /// 思考强度在回复块的顶层：逐轮覆盖（perTurnEffort）优先于请求默认值（effort），去空白后不空才算（对齐 #8220 的
+    /// claude_reasoning_effort）。只认日志写明的，不从当前配置或 thinking token 数去猜。
+    private static func reasoningEffort(_ obj: NSDictionary) -> String? {
+        for key in ["perTurnEffort", "effort"] {
+            if let value = (obj[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+                return value
+            }
+        }
+        return nil
     }
 
     /// message.id 去重:stop_reason 优先,同级取 output 更大者(对齐上游)。

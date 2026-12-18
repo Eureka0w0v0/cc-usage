@@ -6,14 +6,15 @@ final class BridgePayloadTests: XCTestCase {
     private func keys(_ d: [String: Any]) -> Set<String> { Set(d.keys) }
 
     private func logRow(requestModel: String? = nil, pricingModel: String? = nil, firstTokenMs: Int64? = nil,
-                        durationMs: Int64? = nil, errorMessage: String? = nil, dataSource: String? = nil) -> RequestLogRow {
+                        durationMs: Int64? = nil, errorMessage: String? = nil, dataSource: String? = nil,
+                        reasoningEffort: String? = nil) -> RequestLogRow {
         RequestLogRow(requestId: "r", providerId: "p", providerName: "P", appType: "claude", model: "m",
                       requestModel: requestModel, pricingModel: pricingModel, costMultiplier: "1",
                       inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheCreationTokens: 4, freshInputTokens: 9,
                       inputCostUsd: "0.1", outputCostUsd: "0.2", cacheReadCostUsd: "0.3", cacheCreationCostUsd: "0.4",
                       totalCostUsd: "1.0", isStreaming: true, latencyMs: 5, firstTokenMs: firstTokenMs,
                       durationMs: durationMs, statusCode: 200, errorMessage: errorMessage, createdAt: 6,
-                      dataSource: dataSource)
+                      dataSource: dataSource, reasoningEffort: reasoningEffort)
     }
 
     private static let requestLogRequired: Set<String> = [
@@ -40,10 +41,13 @@ final class BridgePayloadTests: XCTestCase {
     /// 可空字段只在有值时写（对齐 serde skip_serializing_if）；空串等于没有。
     func testRequestLogOptionalFieldsOnlyWhenPresent() {
         let full = BridgePayload.requestLog(logRow(requestModel: "rm", pricingModel: "pm", firstTokenMs: 7, durationMs: 8,
-                                                   errorMessage: "e", dataSource: "session_log"))
+                                                   errorMessage: "e", dataSource: "session_log", reasoningEffort: "max"))
         XCTAssertEqual(keys(full), Self.requestLogRequired.union(["requestModel", "pricingModel", "firstTokenMs",
-                                                                  "durationMs", "errorMessage", "dataSource"]))
-        let blanks = BridgePayload.requestLog(logRow(requestModel: "", pricingModel: "", errorMessage: "", dataSource: ""))
+                                                                  "durationMs", "errorMessage", "dataSource",
+                                                                  "reasoningEffort"]))
+        XCTAssertEqual(full["reasoningEffort"] as? String, "max")
+        let blanks = BridgePayload.requestLog(logRow(requestModel: "", pricingModel: "", errorMessage: "", dataSource: "",
+                                                     reasoningEffort: ""))
         XCTAssertEqual(keys(blanks), Self.requestLogRequired)
     }
 

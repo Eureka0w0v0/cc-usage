@@ -44,7 +44,7 @@ enum DumpFormat {
          r.costMultiplier, "\(r.inputTokens)", "\(r.outputTokens)", "\(r.cacheReadTokens)", "\(r.cacheCreationTokens)",
          r.inputCostUsd, r.outputCostUsd, r.cacheReadCostUsd, r.cacheCreationCostUsd, r.totalCostUsd,
          "\(r.isStreaming)", "\(r.latencyMs)", opt(r.firstTokenMs), opt(r.durationMs), "\(r.statusCode)",
-         opt(r.errorMessage), "\(r.createdAt)", opt(r.dataSource)].joined(separator: "|")
+         opt(r.errorMessage), "\(r.createdAt)", opt(r.dataSource), opt(r.reasoningEffort)].joined(separator: "|")
     }
 
     /// 叠加行全部字段。sourceFile 只取最后两级：回放的工作目录每次不同，文件身份靠相对路径就够。
@@ -54,7 +54,7 @@ enum DumpFormat {
                 "\(r.cacheCreation)", "\(r.realTotalTokens)", num(r.inputCost), num(r.outputCost), num(r.cacheReadCost),
                 num(r.cacheCreationCost), num(r.totalCost), "\(r.hasStopReason)", file, r.appType, r.providerId,
                 r.providerName, r.dataSource, "\(r.latencyMs)", opt(r.firstTokenMs), "\(r.statusCode)",
-                opt(r.errorMessage), opt(r.requestModel)].joined(separator: "|")
+                opt(r.errorMessage), opt(r.requestModel), opt(r.reasoningEffort)].joined(separator: "|")
     }
 
     /// FNV-1a：逐 tick 回放每一拍打一个摘要，比整份行短得多，差异还是一眼能定位到哪一拍。

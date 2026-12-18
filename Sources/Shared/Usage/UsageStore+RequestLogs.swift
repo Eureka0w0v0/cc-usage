@@ -7,7 +7,7 @@ private enum RequestLogCol: Int32 {
          inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens,
          inputCost, outputCost, cacheReadCost, cacheCreationCost, totalCost,
          isStreaming, latencyMs, firstTokenMs, durationMs, statusCode, errorMessage, createdAt, dataSource,
-         billableInput, freshInput
+         billableInput, freshInput, reasoningEffort
 }
 
 /// requestLogSelect 一行的按名取列（列序由 RequestLogCol 与投影共同约定）。
@@ -114,9 +114,10 @@ extension UsageStore {
     }
 
     /// requestLogs / requestDetail 共用的 SELECT 投影，后面接 WHERE。列序 = RequestLogCol 的 case 顺序
-    /// （改一处必须同步改另一处）。
+    /// （改一处必须同步改另一处）。`reasoning_effort` 是上游 #8220 才加的可空列，老库没有，缺列时用 NULL 占位。
     private func requestLogSelect(_ db: OpaquePointer) -> String {
-        """
+        let effort = SQLite.hasColumn(db, "proxy_request_logs", "reasoning_effort") ? "l.reasoning_effort" : "NULL"
+        return """
         SELECT l.request_id, l.provider_id, \(Self.providerNameCoalesce) AS provider_name, l.app_type, l.model,
                l.request_model, l.pricing_model, l.cost_multiplier,
                l.input_tokens, l.output_tokens, l.cache_read_tokens, l.cache_creation_tokens,
@@ -124,7 +125,8 @@ extension UsageStore {
                l.is_streaming, l.latency_ms, l.first_token_ms, l.duration_ms,
                l.status_code, l.error_message, l.created_at, l.data_source,
                \(ModelPricing.billableInputSQL("l", hasSemantics: hasSemantics(db))) AS billable_input,
-               (\(freshInput(db, "l"))) AS fresh_input_tokens
+               (\(freshInput(db, "l"))) AS fresh_input_tokens,
+               \(effort) AS reasoning_effort
         FROM proxy_request_logs l
         \(Self.providersJoinL)
         """
@@ -161,7 +163,8 @@ extension UsageStore {
             statusCode: Int(col.int(.statusCode)),
             errorMessage: col.textOpt(.errorMessage),
             createdAt: col.int(.createdAt),
-            dataSource: col.textOpt(.dataSource)
+            dataSource: col.textOpt(.dataSource),
+            reasoningEffort: col.textOpt(.reasoningEffort)
         )
     }
 
@@ -204,7 +207,8 @@ extension UsageStore {
             totalCostUsd: Fmt.usd6(r.totalCost),
             isStreaming: true, latencyMs: r.latencyMs, firstTokenMs: r.firstTokenMs, durationMs: nil,
             statusCode: Int(r.statusCode), errorMessage: r.errorMessage, createdAt: r.createdAt,
-            dataSource: r.dataSource   // 行自带的来源（叠加层定的），不按 providerId 反推
+            dataSource: r.dataSource,   // 行自带的来源（叠加层定的），不按 providerId 反推
+            reasoningEffort: r.reasoningEffort
         )
     }
 }

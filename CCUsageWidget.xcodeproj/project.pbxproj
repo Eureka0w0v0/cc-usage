@@ -99,6 +99,7 @@
 		5114D1C1C110EA4D2E979B78 /* WakeGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E506D4AB1994A38733530CE4 /* WakeGate.swift */; };
 		5313ACB4FD9AD929ED4F434C /* SessionOverlayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58B7579031ABBBFE04A53F94 /* SessionOverlayTests.swift */; };
 		53A3746F2F704F528005B7C1 /* WakeGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E506D4AB1994A38733530CE4 /* WakeGate.swift */; };
+		54B5D1CD127EBBC80E56F112 /* ReasoningEffortTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2A0226084E660C0A80CE0EB /* ReasoningEffortTests.swift */; };
 		5680CAB442B6B3F3C64905E6 /* RetryAfter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31B93D6BDA38EEC64D38336B /* RetryAfter.swift */; };
 		59181A026DD2C64A3B86B4EE /* TimeParsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6BD0BCA9E3975AC633FC3FF /* TimeParsing.swift */; };
 		59F114289D85767B4A7100CC /* ClaudeQuotaParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6A6BC20DF49E1A6989FCF94 /* ClaudeQuotaParsingTests.swift */; };
@@ -497,6 +498,7 @@
 		C1087CDE26B588071991E3FE /* BridgePayload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BridgePayload.swift; sourceTree = "<group>"; };
 		C1B498D55089EC69BFD88F38 /* UsageStore+RequestLogs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UsageStore+RequestLogs.swift"; sourceTree = "<group>"; };
 		C220121AE696BC3A8889DECB /* TrendChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrendChart.swift; sourceTree = "<group>"; };
+		C2A0226084E660C0A80CE0EB /* ReasoningEffortTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReasoningEffortTests.swift; sourceTree = "<group>"; };
 		C2AF0C1E7F0688F323E9FAB4 /* OverlayStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverlayStats.swift; sourceTree = "<group>"; };
 		C2C57951EE7A5D7B30378ED0 /* ModelId.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelId.swift; sourceTree = "<group>"; };
 		C4D584EE6E87C0844CE987F0 /* QuotaService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaService.swift; sourceTree = "<group>"; };
@@ -681,6 +683,7 @@
 				20B0CDBB9D8EC80DDCE0BE7A /* QuotaCacheTests.swift */,
 				E1723A75D0BE75E8BDFB8571 /* QuotaThrottleTests.swift */,
 				06F920755A53E1290F9C2A48 /* QuotaWarningTests.swift */,
+				C2A0226084E660C0A80CE0EB /* ReasoningEffortTests.swift */,
 				BF05CDBA3885BC3735FB4AB1 /* ReasoningTierStatsTests.swift */,
 				A2C6E52992B6445CE814489E /* ReasoningTiersTests.swift */,
 				F0F2F0653160D2C8B1A27D1E /* RequestDetailTests.swift */,
@@ -1295,6 +1298,7 @@
 				927EF6C2C404B7A86709DFCF /* QuotaWarning.swift in Sources */,
 				CE20EC32EEFDDE1325AAD048 /* QuotaWarningTests.swift in Sources */,
 				D0CA38B4062ABCFD957CACC8 /* RFC3339Tests.swift in Sources */,
+				54B5D1CD127EBBC80E56F112 /* ReasoningEffortTests.swift in Sources */,
 				BA3B1CBCFED0B631C13959D6 /* ReasoningTierStatsTests.swift in Sources */,
 				BC0C77561FBA7EBE935C99BE /* ReasoningTiers.swift in Sources */,
 				5EC77B79F3486022E9A7E1C2 /* ReasoningTiersTests.swift in Sources */,

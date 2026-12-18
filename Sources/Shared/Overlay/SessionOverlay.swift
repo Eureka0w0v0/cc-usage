@@ -455,10 +455,16 @@ public final class SessionOverlay: PendingUsageSource {
 
         // 替换出来的新行带上先前估出的计时,这一段读完后再并上这一轮的(applyTimingLocked)
         var timing = (latencyMs: Int64(0), firstTokenMs: Int64?.none)
+        var effort = entry.reasoningEffort
         if let old = rows[requestId] {
             guard ClaudeUsage.replaces(hasStop: entry.hasStop, output: entry.output,
-                                       oldHasStop: old.hasStopReason, oldOutput: old.output) else { return reply }
+                                       oldHasStop: old.hasStopReason, oldOutput: old.output) else {
+                // 各流式块共享请求设置：这一块不顶替旧的，但旧的缺思考强度时补上（#8220）
+                if old.reasoningEffort == nil, let effort { rows[requestId]?.reasoningEffort = effort }
+                return reply
+            }
             timing = (old.latencyMs, old.firstTokenMs)
+            effort = effort ?? old.reasoningEffort
         }
 
         let c = costs(model: entry.model, input: entry.input, output: entry.output, cacheRead: entry.cacheRead,
@@ -469,7 +475,7 @@ public final class SessionOverlay: PendingUsageSource {
             inputCost: c.input, outputCost: c.output, cacheReadCost: c.cacheRead, cacheCreationCost: c.cacheCreation,
             totalCost: c.input + c.output + c.cacheRead + c.cacheCreation,
             hasStopReason: entry.hasStop, sourceFile: path,
-            latencyMs: timing.latencyMs, firstTokenMs: timing.firstTokenMs
+            latencyMs: timing.latencyMs, firstTokenMs: timing.firstTokenMs, reasoningEffort: effort
         )
         return reply
     }

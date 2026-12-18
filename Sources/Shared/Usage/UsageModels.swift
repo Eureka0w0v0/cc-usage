@@ -122,6 +122,8 @@ public struct RequestLogRow: Sendable, Equatable {
     public var errorMessage: String?
     public var createdAt: Int64
     public var dataSource: String?
+    /// 思考强度（low / medium / high / xhigh / max…）。日志或库里没记为 nil，不猜默认档位。
+    public var reasoningEffort: String?
 }
 
 public struct RequestLogPage: Sendable {

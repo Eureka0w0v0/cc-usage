@@ -52,4 +52,6 @@ public struct OverlayRow: Sendable {
     public var errorMessage: String? = nil
     /// 请求时指定的模型（库里的 request_model）。nil = 与 model 相同。
     public var requestModel: String? = nil
+    /// 思考强度（库里的 reasoning_effort）。SessionOverlay 取日志写明的；OMP 的日志没有、上游导入也不记，恒为 nil。
+    public var reasoningEffort: String? = nil
 }
