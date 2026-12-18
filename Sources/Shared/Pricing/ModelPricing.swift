@@ -29,7 +29,7 @@ public enum ModelPricing {
         Row(input: i, output: o, cacheRead: cr, cacheCreation: cw)
     }
 
-    /// 对齐 cc-switch seed_model_pricing 的 243 条内置定价（同步至 v4.0.40）。
+    /// 对齐 cc-switch seed_model_pricing 的 245 条内置定价（同步至 v4.0.50）。
     /// 由 scripts/sync-pricing.sh 生成，勿手改；新模型先放下面的 `localExtras`。
     static let upstream: [String: Row] = [
         "claude-fable-5-2": R(8, 40, 0.2, 10),  // Claude Fable 5.2
@@ -64,17 +64,17 @@ public enum ModelPricing {
         "gpt-6.1-terra": R(1, 5, 0.05, 1.25),  // GPT-6.1 Terra
         "gpt-6-sol": R(2, 10, 0.2, 2.5),  // GPT-6 Sol
         "gpt-6-luna": R(0.1, 0.5, 0.01, 0.125),  // GPT-6 Luna
-        "gpt-5.6-sol": R(4, 20, 0.4, 5),  // GPT-5.6 Sol
+        "gpt-5.6-sol": R(5, 30, 0.5, 6.25),  // GPT-5.6 Sol
         // 2026-07-30 OpenAI 降价：luna -80%、terra -20%（sol 不变）
         "gpt-5.6-terra": R(2, 12, 0.2, 2.5),  // GPT-5.6 Terra
         "gpt-5.6-luna": R(0.2, 1.2, 0.02, 0.25),  // GPT-5.6 Luna
         "gpt-5.6-cyber": R(12.5, 75, 1.25, 15.625),  // GPT-5.6 Cyber
-        "gpt-5.6": R(4, 20, 0.4, 5),  // GPT-5.6 Sol
-        "gpt-5.6-low": R(4, 20, 0.4, 5),  // GPT-5.6 Sol
-        "gpt-5.6-medium": R(4, 20, 0.4, 5),  // GPT-5.6 Sol
-        "gpt-5.6-high": R(4, 20, 0.4, 5),  // GPT-5.6 Sol
-        "gpt-5.6-xhigh": R(4, 20, 0.4, 5),  // GPT-5.6 Sol
-        "gpt-5.6-minimal": R(4, 20, 0.4, 5),  // GPT-5.6 Sol
+        "gpt-5.6": R(5, 30, 0.5, 6.25),  // GPT-5.6 Sol
+        "gpt-5.6-low": R(5, 30, 0.5, 6.25),  // GPT-5.6 Sol
+        "gpt-5.6-medium": R(5, 30, 0.5, 6.25),  // GPT-5.6 Sol
+        "gpt-5.6-high": R(5, 30, 0.5, 6.25),  // GPT-5.6 Sol
+        "gpt-5.6-xhigh": R(5, 30, 0.5, 6.25),  // GPT-5.6 Sol
+        "gpt-5.6-minimal": R(5, 30, 0.5, 6.25),  // GPT-5.6 Sol
         "gpt-5.5": R(5, 30, 0.5, 0),  // GPT-5.5
         "gpt-5.5-low": R(5, 30, 0.5, 0),  // GPT-5.5
         "gpt-5.5-medium": R(5, 30, 0.5, 0),  // GPT-5.5
@@ -133,8 +133,8 @@ public enum ModelPricing {
         "gpt-4o": R(2.5, 10, 1.25, 0),  // GPT-4o
         "gpt-4o-mini": R(0.15, 0.6, 0.075, 0),  // GPT-4o Mini
         "gemini-4-neon": R(3, 15, 0.15, 0),  // Gemini 4 Neon
-        "gemini-4-argon": R(2, 10, 0.1, 0),  // Gemini 4 Argon
-        "gemini-4-carbon": R(2, 10, 0.1, 0),  // Gemini 4 Carbon
+        "gemini-4-argon": R(4, 20, 0.2, 0),  // Gemini 4 Argon
+        "gemini-4-carbon": R(4, 20, 0.2, 0),  // Gemini 4 Carbon
         "gemini-4-hydrogen": R(1.5, 7.5, 0.075, 0),  // Gemini 4 Hydrogen
         "gemini-3.8-flash": R(0.75, 3.75, 0.075, 0),  // Gemini 3.8 Flash
         "gemini-3.7-flash": R(0.75, 3.75, 0.075, 0),  // Gemini 3.7 Flash
@@ -146,7 +146,7 @@ public enum ModelPricing {
         "gemini-3.1-flash-lite-preview": R(0.25, 1.5, 0.025, 0),  // Gemini 3.1 Flash Lite Preview
         "gemini-3-pro-preview": R(2, 12, 0.2, 0),  // Gemini 3 Pro Preview
         "gemini-3-flash-preview": R(0.5, 3, 0.05, 0),  // Gemini 3 Flash Preview
-        "gemini-2.5-pro": R(1.25, 10, 0.125, 0),  // Gemini 2.5 Pro
+        "gemini-2.5-pro": R(0.75, 3.75, 0.075, 0),  // Gemini 2.5 Pro
         "gemini-2.5-flash": R(0.3, 2.5, 0.03, 0),  // Gemini 2.5 Flash
         "gemini-2.5-flash-lite": R(0.1, 0.4, 0.01, 0),  // Gemini 2.5 Flash Lite
         "gemini-2.0-flash": R(0.1, 0.4, 0.025, 0),  // Gemini 2.0 Flash
@@ -201,12 +201,14 @@ public enum ModelPricing {
         // 官方标准档（此前记的是高价档，2026-07 对齐挂牌价下调）
         "minimax-m3": R(0.3, 1.2, 0.06, 0),  // MiniMax M3
         "minimax-m3.1-flash": R(0.15, 0.6, 0.015, 0),  // MiniMax M3.1 Flash
+        "minimax-m4": R(0.8, 3.1, 0.05, 0),  // MiniMax M4
         "glm-4.7": R(0.6, 2.2, 0.11, 0),  // GLM-4.7
         "glm-4.6": R(0.6, 2.2, 0.11, 0),  // GLM-4.6
         "glm-5": R(1, 3.2, 0.2, 0),  // GLM-5
         "glm-5.1": R(1.4, 4.4, 0.26, 0),  // GLM-5.1
         "glm-5.2": R(1.4, 4.4, 0.26, 0),  // GLM-5.2
         "glm-5.3": R(1.4, 4.4, 0.26, 0),  // GLM-5.3
+        "glm-5.4": R(1.4, 4.4, 0.26, 0),  // GLM-5.4
         "glm-5.3-flash": R(0.15, 0.5, 0.03, 0),  // GLM-5.3-Flash
         "glm-5.3-flashx": R(0.37, 1.25, 0.075, 0),  // GLM-5.3-FlashX
         "glm-5-turbo": R(1.2, 4, 0.24, 0),  // GLM-5-Turbo

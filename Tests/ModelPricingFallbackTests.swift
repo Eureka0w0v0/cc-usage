@@ -180,16 +180,41 @@ final class ModelPricingFallbackTests: XCTestCase {
     }
 
     // 上游 v4.0.30 ~ v4.0.34 新收录的三个模型：2026-11-18 对照官方定价页核过。
-    // - Gemini 4 Carbon：$2 / $10、缓存 $0.10 是到 2026-11-30 为止的介绍价（12-01 起 $4 / $20 / $0.20，
-    //   等上游改 seed 后再同步）；只有隐式缓存，没有缓存写入价。
+    // - Gemini 4 Carbon：$2 / $10、缓存 $0.10 是到 2026-11-30 为止的介绍价；上游 v4.0.50 改回挂牌价，
+    //   2026-12-08 同步并对照官方定价页核过：标准档 $4 / $20 / $0.20。只有隐式缓存，没有缓存写入价。
     // - Gemini 4 Hydrogen：$1.50 / $7.50、缓存 $0.075，同样没有缓存写入价。
     // - Qwen4 Max：$1.50 / $4.50、缓存读 $0.075，缓存写入取 5 分钟档 $1.875（1 小时档 $3 本表无列）。
-    // 负责杀的变异体：任一字段录错 / 漏掉任一行 / Qwen 缓存写误录 1 小时档 3 / Carbon 提前录成挂牌价。
+    // 负责杀的变异体：任一字段录错 / 漏掉任一行 / Qwen 缓存写误录 1 小时档 3 / Carbon 还停在已到期的介绍价。
     func testBuiltinTableHasV4034AdditionsAtOfficialPrices() {
         let expected: [String: (Double, Double, Double, Double)] = [
-            "gemini-4-carbon": (2, 10, 0.10, 0),
+            "gemini-4-carbon": (4, 20, 0.20, 0),
             "gemini-4-hydrogen": (1.5, 7.5, 0.075, 0),
             "qwen4-max": (1.5, 4.5, 0.075, 1.875),
+        ]
+        for (id, p) in expected {
+            guard let row = ModelPricing.lookup(id) else { XCTFail("缺少 \(id)"); continue }
+            XCTAssertEqual(row.input, p.0, id); XCTAssertEqual(row.output, p.1, id)
+            XCTAssertEqual(row.cacheRead, p.2, id); XCTAssertEqual(row.cacheCreation, p.3, id)
+        }
+    }
+
+    // 上游 v4.0.41 ~ v4.0.50 的改价与新收录，2026-12-08 对照各家官方定价页核过：
+    // - GPT-5.6 Sol 促销（$4 / $20 / $0.40 / $5）结束，官方模型页回到挂牌价 $5 / $30 / $0.50、缓存写入 $6.25（30 分钟档）；
+    //   gpt-5.6 别名和带推理档后缀的各行跟着它走。
+    // - Gemini 4 Argon：同 Carbon，介绍价到期，标准档 $4 / $20 / $0.20。
+    // - gemini-2.5-pro：2026-12-01 停用，请求转给 gemini-3.8-flash 并按它计费（官方弃用页），跟随 3.8 Flash
+    //   到 2026-12-31 为止的价 $0.75 / $3.75 / $0.075。
+    // - GLM-5.4（Z.ai）$1.4 / $4.4 / $0.26；MiniMax-M4 $0.80 / $3.10 / $0.05。两家都不公布缓存写入价，记 0。
+    // 负责杀的变异体：还停在促销价 / 介绍价 / 2.5 Pro 原价；漏同步新收录的两行；推理档后缀没跟着改。
+    func testBuiltinTableHasV4050PricesAtOfficialPrices() {
+        let expected: [String: (Double, Double, Double, Double)] = [
+            "gpt-5.6-sol": (5, 30, 0.50, 6.25),
+            "gpt-5.6": (5, 30, 0.50, 6.25),
+            "gpt-5.6-xhigh": (5, 30, 0.50, 6.25),
+            "gemini-4-argon": (4, 20, 0.20, 0),
+            "gemini-2.5-pro": (0.75, 3.75, 0.075, 0),
+            "glm-5.4": (1.4, 4.4, 0.26, 0),
+            "minimax-m4": (0.80, 3.10, 0.05, 0),
         ]
         for (id, p) in expected {
             guard let row = ModelPricing.lookup(id) else { XCTFail("缺少 \(id)"); continue }
