@@ -35,6 +35,10 @@ echo "✅ 构建完成 / built: $APP"
 
 # 4. 安装并打开 / install & launch
 if [ -n "$APP" ]; then
+  # 增量构建不更新包目录自己的修改时间（停在第一次构建那天），而系统按它判断图标要不要重读：不碰一下，换了图标 Dock 里
+  # 还是旧的；发布用的 zip 从装好的这份打，别人更新后也一样。
+  # Incremental builds leave the bundle directory's mtime untouched, and the icon cache keys on it.
+  touch "$APP"
   rm -rf "/Applications/CC Usage.app"
   ditto "$APP" "/Applications/CC Usage.app"
   open "/Applications/CC Usage.app"
