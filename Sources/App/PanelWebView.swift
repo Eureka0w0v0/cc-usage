@@ -81,14 +81,15 @@ struct PanelWebView: NSViewRepresentable {
             }
             let args = body["args"] as? [String: Any] ?? [:]
 
-            // get_quota：走 QuotaService.fetchTiersForBridge()，其内部经 QuotaCache 缓存优先
-            // （对齐 cc-switch：5 分钟节流窗口内只读进程内缓存，窗口外才打官方 /api/oauth/usage，
-            // 失败/429 保留上次值）→ 从根上杜绝把官方接口打限流。失败/无凭据降级为 []，前端显示 "—"。
+            // get_quota：走 QuotaService.read()，其内部经 QuotaCache 缓存优先
+            // （对齐 cc-switch：5 分钟节流窗口内只读进程内缓存，窗口外才打官方 /api/oauth/usage；
+            // 瞬时失败/429 保留上次值，电脑睡着时不打）→ 从根上杜绝把官方接口打限流。确定性失败（没登录等）为 []，
+            // 前端显示 "—"；原因只在菜单栏弹窗提示，桥接契约不变。
             // replyHandler 需在主线程回调，故 Task 标注 @MainActor（网络在 nonisolated fetch 内自行离开主线程）。
             if cmd == "get_quota" {
                 Task { @MainActor in
-                    let tiers = await QuotaService.fetchTiersForBridge()
-                    replyHandler(BridgePayload.quota(tiers), nil)
+                    let read = await QuotaService.read()
+                    replyHandler(BridgePayload.quota(read.tiers), nil)
                 }
                 return
             }

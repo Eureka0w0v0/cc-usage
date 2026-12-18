@@ -1,29 +1,9 @@
-import CryptoKit
 import Foundation
 import os
 
-// 令牌过期以后怎么拿额度：对齐 cc-switch `subscription.rs` 的 get_local_claude_quota 过期分支（上游 v4.0.26 起），
-// 外加被拒令牌的指纹。规则（参数、环境、缓存怎么认）在 Sources/Shared/Quota 的 ClaudeUsageCLI / ClaudeUsageCache，
-// 这里管状态和起进程。
-
-/// 令牌的指纹：SHA-256 前 8 字节的十六进制。落盘的是它，不是令牌本身。
-enum TokenFingerprint {
-    static func of(_ token: String) -> String {
-        SHA256.hash(data: Data(token.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
-    }
-}
-
-/// 被拒令牌指纹的落盘读写：App 用 UserDefaults，测试注入内存版。
-struct RejectedTokenStore: Sendable {
-    var load: @Sendable () -> String?
-    var save: @Sendable (String) -> Void
-
-    static let userDefaultsKey = "quota.claude.rejectedToken"
-
-    static let userDefaults = RejectedTokenStore(
-        load: { UserDefaults.standard.string(forKey: userDefaultsKey) },
-        save: { UserDefaults.standard.set($0, forKey: userDefaultsKey) })
-}
+// 令牌过期以后怎么拿额度：照抄 cc-switch `subscription.rs` 的 get_local_claude_quota 过期分支和
+// `claude_account/usage.rs` 的 refresh_via_cli / read_cached。规则（参数、环境、缓存怎么认）在 Sources/Shared/Quota 的
+// ClaudeUsageCLI / ClaudeUsageCache，这里管状态和起进程；什么时候请它由 ClaudeQuotaFetch.needsClaudeCode 判。
 
 /// 跑一次 `claude -p /usage` 的结果。只进日志：用不用缓存看缓存够不够新（同上游）。
 enum ClaudeUsageRun: Equatable, Sendable {
@@ -33,48 +13,32 @@ enum ClaudeUsageRun: Equatable, Sendable {
     case failed
 }
 
-/// 令牌被官方接口拒了（401/403）以后怎么拿额度。
-///
-/// - 被拒的令牌记下指纹并落盘：之后读到的还是它，就不再发注定失败的请求。接连的 401 会招来 429，连同账号的
-///   Claude Code 状态栏一起拿不到数（2026-11-22）；令牌一换立刻恢复直接查询。上游每次照查，这一条是本应用加的。
-/// - 请 Claude Code 自己刷新：在默认的 `~/.claude` 里跑一次 `claude -p /usage`（同一账号 10 分钟最多一次，失败也算；
-///   一次只跑一个，正在跑就等它），再读它缓存进全局配置的额度，10 分 45 秒内的才用。CC Usage 自己从不刷新令牌。
+/// 令牌过期或被拒以后怎么拿额度：请 Claude Code 自己刷新——跑一次 `claude -p /usage`（默认的 `~/.claude` 登录，
+/// 同一账号 10 分钟最多一次，失败也算；一次只跑一个，正在跑就等它），再读它缓存进全局配置的额度，10 分 45 秒内的才用。
+/// CC Usage 自己从不刷新令牌。
+/// 2026-11-22 起本应用还记过被拒令牌的指纹、不再拿它查；2026-12-07 照抄上游去掉了：限流锁只锁那份旧令牌，下次照查无妨，
+/// Claude Code 换了新令牌就直接查到。
 actor ClaudeLoginRecovery {
-    static let shared = ClaudeLoginRecovery(store: .userDefaults, readProfile: { ClaudeConfigReader.profileData() },
+    static let shared = ClaudeLoginRecovery(readProfile: { ClaudeConfigReader.profileData() },
                                             runUsage: { ClaudeUsageRunner.run() })
 
     private static let log = Logger(subsystem: "com.ganxing.ccusage", category: "quota")
 
-    private var rejected: String?
     /// 上次跑 `/usage` 是为哪个账号、在什么时候。只在内存里（同上游 LAST_RUN）。
     private var lastRun: (account: String, at: Date)?
     private var running: Task<Void, Never>?
-    private let store: RejectedTokenStore
     private let readProfile: @Sendable () -> Data?
     private let runUsage: @Sendable () -> ClaudeUsageRun
     private let now: @Sendable () -> Date
 
-    init(store: RejectedTokenStore, readProfile: @escaping @Sendable () -> Data?,
-         runUsage: @escaping @Sendable () -> ClaudeUsageRun, now: @escaping @Sendable () -> Date = { Date() }) {
-        self.store = store
+    init(readProfile: @escaping @Sendable () -> Data?, runUsage: @escaping @Sendable () -> ClaudeUsageRun,
+         now: @escaping @Sendable () -> Date = { Date() }) {
         self.readProfile = readProfile
         self.runUsage = runUsage
         self.now = now
-        rejected = store.load()
     }
 
-    func isRejected(_ fingerprint: String) -> Bool {
-        rejected == fingerprint
-    }
-
-    func reject(_ fingerprint: String) {
-        guard rejected != fingerprint else { return }
-        rejected = fingerprint
-        store.save(fingerprint)
-        Self.log.error("Claude 令牌被拒（HTTP 401/403），这份令牌不再直接查询，改请 Claude Code 刷新")
-    }
-
-    /// 令牌被拒以后的额度。配置里没有登录账号就不跑 claude（同上游 default_owner 为空）；该跑就跑一次 `/usage`；
+    /// 令牌过期或被拒以后的额度。配置里没有登录账号就不跑 claude（同上游 default_owner 为空）；该跑就跑一次 `/usage`；
     /// 再读这个账号的缓存，够新才用。读不到返回 nil，原因进日志。
     func recover() async -> [QuotaTier]? {
         guard let account = await Self.offloaded(readProfile).flatMap(ClaudeUsageCache.accountUuid(fromProfile:)) else {

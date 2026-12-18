@@ -31,12 +31,11 @@ struct MenuBarPanel: View {
             }
             // 数据层出错时给出可见降级（比如 cc-switch.db 不存在）——否则面板一片空、无从排查
             if let err = model.error {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption2).foregroundStyle(.orange)
-                    Text(err).font(.caption2).foregroundStyle(Theme.textDim)
-                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                }
+                warning(Text(err))
+            }
+            // Claude 额度读不到、而且不是一会儿就好（码片此时是「7D:—」）：说清原因和怎么办，别让人对着「—」猜
+            if model.mbAnyQuotaOn, let problem = model.claudeQuotaProblem {
+                warning(quotaNotice(problem))
             }
 
             Divider().overlay(Theme.track.opacity(0.5))
@@ -94,6 +93,28 @@ struct MenuBarPanel: View {
                        style: TrendChartStyle.resolve(usageDisplayJSON: usageDisplayJSON),
                        interactive: true)
                 .frame(height: 104)
+        }
+    }
+
+    /// 橙色三角 + 灰字的一行提示（数据层错误、额度读不到共用）。
+    private func warning(_ text: Text) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption2).foregroundStyle(.orange)
+            text.font(.caption2).foregroundStyle(Theme.textDim)
+                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// 额度读不到的原因 → 提示文案（字面量走 Markdown，命令显示成代码样式）。
+    private func quotaNotice(_ problem: QuotaProblem) -> Text {
+        switch problem {
+        case .signedOut:
+            return Text("Claude quota unavailable: Claude Code is signed out. Run `claude auth login` in Terminal.")
+        case .loginExpired:
+            return Text("Claude quota unavailable: the login expired and Claude Code couldn't refresh it. If this persists, run `claude auth login` in Terminal.")
+        case .failed:
+            return Text("Claude quota unavailable. The reason is in Console (subsystem com.ganxing.ccusage).")
         }
     }
 

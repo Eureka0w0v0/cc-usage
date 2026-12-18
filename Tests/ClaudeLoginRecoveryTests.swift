@@ -1,17 +1,18 @@
 import XCTest
 
-// 令牌过期以后怎么拿额度（ClaudeQuotaFetch + ClaudeLoginRecovery）：被拒的令牌不再直接查询（重启后也不），
-// 请 Claude Code 跑 `claude -p /usage` 刷新（10 分钟最多一次、一次只跑一个），读它缓存的额度，够新才用。
-// 回归背景（2026-11-22）：用户改用 Claude Desktop 以后，终端版 Claude Code 的令牌两天没人刷新，CC Usage 拿着过期令牌
-// 每 5 分钟查一次、次次 401，又招来 429，菜单栏的 7D 一直是「—」。
+// 令牌过期以后怎么拿额度（ClaudeQuotaFetch + ClaudeLoginRecovery），照抄 cc-switch get_local_claude_quota：令牌被拒（401/403），
+// 或令牌本地已过期而这次没查到，就请 Claude Code 跑 `claude -p /usage` 刷新（10 分钟最多一次、一次只跑一个），读它缓存的额度，
+// 够新才用；下次照常拿钥匙串里的令牌查（不记被拒的令牌）。
+// 回归背景：2026-11-22 终端版 Claude Code 的令牌两天没人刷新，次次 401；2026-12-07 过期令牌被锁（429），CC Usage 只认 401、
+// 不请 Claude Code，干等到锁解除——其实锁只锁那份旧令牌，Claude Code 一换新令牌就能查。
 // 钥匙串、全局配置、官方接口、claude 命令全换成假的：不联网、不起进程、不碰 UserDefaults。
 final class ClaudeLoginRecoveryTests: XCTestCase {
-    /// 外部世界：钥匙串里的令牌、Claude Code 的全局配置、官方接口、`claude -p /usage`，外加落盘的被拒指纹。
+    /// 外部世界：钥匙串里的令牌（和它的过期信息）、Claude Code 的全局配置、官方接口、`claude -p /usage`。
     private final class World: @unchecked Sendable {
         private let lock = NSLock()
         private var _token = "token-A"
+        private var _expiry = ClaudeTokenExpiry.unknown
         private var _profile: Data?
-        private var _stored: String?
         private var _queries: [String] = []
         private var _reports: [QuotaStatus] = []
         private var _runs = 0
@@ -24,13 +25,13 @@ final class ClaudeLoginRecoveryTests: XCTestCase {
             get { lock.withLock { _token } }
             set { lock.withLock { _token = newValue } }
         }
+        var expiry: ClaudeTokenExpiry {
+            get { lock.withLock { _expiry } }
+            set { lock.withLock { _expiry = newValue } }
+        }
         var profile: Data? {
             get { lock.withLock { _profile } }
             set { lock.withLock { _profile = newValue } }
-        }
-        var stored: String? {
-            get { lock.withLock { _stored } }
-            set { lock.withLock { _stored = newValue } }
         }
         var queries: [String] { lock.withLock { _queries } }
         var reports: [QuotaStatus] { lock.withLock { _reports } }
@@ -56,6 +57,8 @@ final class ClaudeLoginRecoveryTests: XCTestCase {
     }
 
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    /// 本地看已过期、刷新令牌还在：Claude Code 下次运行时会换新的（上游 RefreshPending）。
+    private let refreshPending = ClaudeTokenExpiry(accessExpiresAt: 1_799_990_000, hasRefreshToken: true, refreshExpiresAt: nil)
 
     /// Claude Code 的全局配置：当前登录 acc-1；`cacheFor` 给了就带一份那个账号、在 `fetchedAt` 取的额度缓存。
     private static func profile(account: String? = "acc-1", cacheFor: String? = nil, fetchedAt: Date? = nil,
@@ -72,15 +75,15 @@ final class ClaudeLoginRecoveryTests: XCTestCase {
     }
 
     private func recovery(_ world: World, _ clock: Clock) -> ClaudeLoginRecovery {
-        ClaudeLoginRecovery(store: RejectedTokenStore(load: { world.stored }, save: { world.stored = $0 }),
-                            readProfile: { world.profile }, runUsage: { world.run() }, now: { clock.now })
+        ClaudeLoginRecovery(readProfile: { world.profile }, runUsage: { world.run() }, now: { clock.now })
     }
 
-    private func fetch(_ world: World, _ recovery: ClaudeLoginRecovery) -> ClaudeQuotaFetch {
+    private func fetch(_ world: World, _ recovery: ClaudeLoginRecovery, _ clock: Clock) -> ClaudeQuotaFetch {
         ClaudeQuotaFetch(
-            readCredential: { .success(ClaudeCredential(accessToken: world.token, subscriptionType: "max", rateLimitTier: nil)) },
+            readCredential: { .success(ClaudeCredential(accessToken: world.token, subscriptionType: "max", rateLimitTier: nil,
+                                                        expiry: world.expiry)) },
             planDisplayName: { "Ultra" }, query: { world.query($0) }, report: { world.report($0) },
-            recovery: recovery)
+            recovery: recovery, isAwake: { true }, now: { clock.now })
     }
 
     private func percents(_ result: Result<[QuotaTier], QuotaStatus>) -> [Double]? {
@@ -100,45 +103,82 @@ final class ClaudeLoginRecoveryTests: XCTestCase {
         }
         let recovery = recovery(world, clock)
 
-        let first = await fetch(world, recovery).run()
+        let first = await fetch(world, recovery, clock).run()
         XCTAssertEqual(percents(first), [21])
         XCTAssertEqual(try? first.get().first?.planLabel, "Ultra")
         XCTAssertEqual(world.runs, 1)
         XCTAssertEqual(world.reports, [], "恢复成功不算失败")
 
         clock.advance(300)
-        let second = await fetch(world, recovery).run()
+        let second = await fetch(world, recovery, clock).run()
         XCTAssertEqual(percents(second), [22])
         XCTAssertEqual(world.queries, ["token-A", "token-B"])
         XCTAssertEqual(world.runs, 1, "令牌好了就不再跑 claude")
     }
 
-    // 刷新不成（要重新登录）：同一份令牌之后不再直接查询，重启（新实例、同一份落盘）也不查；换了令牌立刻恢复。
-    // 负责杀的变异体：被拒的令牌照查（又是一串 401 招来 429）/ 指纹不落盘（重启后先打一次 401）/ 落盘的是令牌本身。
-    func testRejectedTokenIsNotQueriedAgainEvenAfterARestart() async {
+    // 刷新不成（要重新登录）：下次照常拿钥匙串里的令牌查（同上游，不记被拒的令牌），claude 仍是 10 分钟最多一次；
+    // 用户重新登录、令牌换了，立刻直接查到。
+    // 负责杀的变异体：还记着被拒的令牌、之后不再查（换回 12-07 之前的指纹）/ 每次被拒都跑 claude。
+    func testARejectedTokenIsQueriedAgainLikeUpstream() async {
         let world = World(), clock = Clock(t0)
         world.profile = Self.profile()
         world.onRun = { .finished(status: 1) }
-        let first = recovery(world, clock)
-        let result = await fetch(world, first).run()
+        let recovery = recovery(world, clock)
+        let result = await fetch(world, recovery, clock).run()
         XCTAssertEqual(result, .failure(.expired))
         XCTAssertEqual(world.reports, [.expired])
-        let stored = world.stored
-        XCTAssertNotNil(stored)
-        XCTAssertNotEqual(stored, "token-A")
-        XCTAssertFalse(stored?.contains("token") ?? true)
 
         clock.advance(300)
-        _ = await fetch(world, first).run()
-        clock.advance(300)
-        _ = await fetch(world, recovery(world, clock)).run()     // 重启
-        XCTAssertEqual(world.queries, ["token-A"], "被拒过的令牌一次也不再查")
+        _ = await fetch(world, recovery, clock).run()
+        XCTAssertEqual(world.queries, ["token-A", "token-A"], "被拒的令牌下次照查")
+        XCTAssertEqual(world.runs, 1, "claude 10 分钟最多跑一次")
 
         world.token = "token-C"                                    // 用户重新登录了
         world.answer = { _ in .success([QuotaTier(name: "seven_day", utilization: 5, resetsAt: nil)]) }
-        let back = await fetch(world, recovery(world, clock)).run()
+        clock.advance(300)
+        let back = await fetch(world, recovery, clock).run()
         XCTAssertEqual(percents(back), [5])
-        XCTAssertEqual(world.queries, ["token-A", "token-C"])
+        XCTAssertEqual(world.queries, ["token-A", "token-A", "token-C"])
+    }
+
+    // 2026-12-07 的情形：钥匙串里的令牌本地已过期，查询撞上 429（死令牌被锁）→ 照样请 Claude Code 刷新，用它缓存的额度，不报失败；
+    // 下一轮拿换新的令牌直接查到。
+    // 负责杀的变异体：只认 401、过期令牌撞上 429 就干等（锁解除前一直读不到）。
+    func testExpiredTokenHittingARateLimitAsksClaudeCode() async {
+        let world = World(), clock = Clock(t0)
+        world.profile = Self.profile()
+        world.expiry = refreshPending
+        world.answer = { $0 == "token-B" ? .success([QuotaTier(name: "seven_day", utilization: 18, resetsAt: nil)])
+                                         : .failure(.rateLimited(retryAfter: 3273)) }
+        world.onRun = {
+            world.profile = Self.profile(cacheFor: "acc-1", fetchedAt: clock.now, percent: 17)
+            world.token = "token-B"
+            world.expiry = .unknown
+            return .finished(status: 0)
+        }
+        let recovery = recovery(world, clock)
+        let first = await fetch(world, recovery, clock).run()
+        XCTAssertEqual(percents(first), [17])
+        XCTAssertEqual(world.runs, 1)
+        XCTAssertEqual(world.reports, [], "拿到了 Claude Code 缓存的额度，不算失败")
+
+        clock.advance(300)
+        let second = await fetch(world, recovery, clock).run()
+        XCTAssertEqual(percents(second), [18])
+        XCTAssertEqual(world.queries, ["token-A", "token-B"])
+        XCTAssertEqual(world.runs, 1)
+    }
+
+    // 令牌本地已过期、但这次是断网：不请 Claude Code（上游这时是 Err，原样交回），按瞬时失败保留上次的数。
+    // 负责杀的变异体：断网也去跑 claude。
+    func testExpiredTokenOfflineDoesNotAskClaudeCode() async {
+        let world = World(), clock = Clock(t0)
+        world.profile = Self.profile(cacheFor: "acc-1", fetchedAt: t0)
+        world.expiry = refreshPending
+        world.answer = { _ in .failure(.unreachable("网络错误")) }
+        let result = await fetch(world, recovery(world, clock), clock).run()
+        XCTAssertEqual(result, .failure(.unreachable("网络错误")))
+        XCTAssertEqual(world.runs, 0)
     }
 
     // claude 10 分钟最多跑一次（失败也算），中间用它上次缓存的额度；缓存过了 10 分 45 秒就报过期，不拿旧数糊弄。
@@ -151,7 +191,7 @@ final class ClaudeLoginRecoveryTests: XCTestCase {
             return .finished(status: 0)
         }
         let recovery = recovery(world, clock)
-        let fetch = fetch(world, recovery)
+        let fetch = fetch(world, recovery, clock)
 
         var result = await fetch.run()
         XCTAssertEqual(percents(result), [30])
@@ -179,38 +219,37 @@ final class ClaudeLoginRecoveryTests: XCTestCase {
     func testCacheOfAnotherAccountOrNoAccountIsNotUsed() async {
         let world = World(), clock = Clock(t0)
         world.profile = Self.profile(account: "acc-1", cacheFor: "acc-2", fetchedAt: t0)
-        let other = await fetch(world, recovery(world, clock)).run()
+        let other = await fetch(world, recovery(world, clock), clock).run()
         XCTAssertEqual(other, .failure(.expired))
         XCTAssertEqual(world.runs, 1)
 
         let nobody = World()
         nobody.profile = Self.profile(account: nil, cacheFor: "acc-1", fetchedAt: t0)
-        let anonymous = await fetch(nobody, recovery(nobody, clock)).run()
+        let anonymous = await fetch(nobody, recovery(nobody, clock), clock).run()
         XCTAssertEqual(anonymous, .failure(.expired))
         XCTAssertEqual(nobody.runs, 0)
         let missing = World()
-        let noProfile = await fetch(missing, recovery(missing, clock)).run()
+        let noProfile = await fetch(missing, recovery(missing, clock), clock).run()
         XCTAssertEqual(noProfile, .failure(.expired))
         XCTAssertEqual(missing.runs, 0)
     }
 
-    // 只有令牌被拒才请 Claude Code：限流、网络错误、没有凭据都原样交回（429 要按 Retry-After 暂停），不跑 claude、不记指纹。
-    // 负责杀的变异体：429 也去跑 claude / 网络抖一下就把令牌记成被拒的。
+    // 令牌没过期时，只有被拒（401/403）才请 Claude Code：限流、网络错误、没有凭据都原样交回，不跑 claude。
+    // 负责杀的变异体：有效令牌被限流也去跑 claude / 网络抖一下就去跑 claude。
     func testOnlyARejectedTokenTriggersClaudeCode() async {
-        for status in [QuotaStatus.rateLimited(retryAfter: 900), .failed("网络错误")] {
+        for status in [QuotaStatus.rateLimited(retryAfter: 900), .unreachable("网络错误")] {
             let world = World(), clock = Clock(t0)
             world.profile = Self.profile(cacheFor: "acc-1", fetchedAt: t0)
             world.answer = { _ in .failure(status) }
-            let result = await fetch(world, recovery(world, clock)).run()
+            let result = await fetch(world, recovery(world, clock), clock).run()
             XCTAssertEqual(result, .failure(status))
             XCTAssertEqual(world.runs, 0)
-            XCTAssertNil(world.stored)
             XCTAssertEqual(world.reports, [status])
         }
         let world = World(), clock = Clock(t0)
         let noLogin = ClaudeQuotaFetch(readCredential: { .failure(.noCredential) }, planDisplayName: { nil },
                                        query: { world.query($0) }, report: { world.report($0) },
-                                       recovery: recovery(world, clock))
+                                       recovery: recovery(world, clock), isAwake: { true }, now: { clock.now })
         let result = await noLogin.run()
         XCTAssertEqual(result, .failure(.noCredential))
         XCTAssertEqual(world.runs, 0)
@@ -241,16 +280,5 @@ final class ClaudeLoginRecoveryTests: XCTestCase {
         XCTAssertEqual(a?.map(\.utilization), [21])
         XCTAssertEqual(b?.map(\.utilization), [21])
         XCTAssertEqual(world.runs, 1)
-    }
-
-    // 指纹：同一令牌稳定、不同令牌不同，16 位十六进制，看不出令牌。
-    // 负责杀的变异体：指纹随进程变（重启后认不出被拒的令牌）/ 截得太短撞车。
-    func testFingerprintIsStableAndHidesTheToken() {
-        let a = TokenFingerprint.of("sk-ant-oat01-aaaa"), b = TokenFingerprint.of("sk-ant-oat01-aaab")
-        XCTAssertEqual(a, TokenFingerprint.of("sk-ant-oat01-aaaa"))
-        XCTAssertNotEqual(a, b)
-        XCTAssertEqual(a.count, 16)
-        XCTAssertTrue(a.allSatisfy(\.isHexDigit))
-        XCTAssertFalse(a.contains("sk-ant"))
     }
 }

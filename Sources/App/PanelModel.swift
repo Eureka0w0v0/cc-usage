@@ -24,6 +24,8 @@ final class PanelModel: ObservableObject {
     @Published var quota: [MBApp: [QuotaReading]] = [:]
     /// Claude 套餐显示名（如 "Max 20x"），随额度一起从凭据里读出来；还没拉过额度时为 nil、界面上不显示。
     @Published var claudePlanLabel: String?
+    /// Claude 额度读不到、而且不是一会儿就好的原因（没登录、登录过期没刷新成功…），弹窗据此提示；读到了就是 nil。
+    @Published var claudeQuotaProblem: QuotaProblem?
 
     // 菜单栏码片开关——放在 @Published（而非视图里的 @AppStorage）里，因为 MenuBarExtra 的 label
     // 对 @AppStorage 变化不可靠响应，但对本 model 的 @Published 变化一定响应（Tokens 数已验证）。
@@ -173,17 +175,18 @@ final class PanelModel: ObservableObject {
             object: nil, queue: .main) { _ in raiseCeiling() }
     }
 
-    /// 立即强制取一次官方额度（不受 5 分钟间隔限制；限流暂停期间仍只给上次的数），用于用户在菜单栏勾选「额度」码片时的即时反馈。
+    /// 立即强制取一次官方额度（不受 5 分钟间隔限制；电脑睡着时仍只给上次的数），用于用户在菜单栏勾选「额度」码片时的即时反馈。
     func refreshQuotaNow() {
         Task { [weak self] in
-            let tiers = await QuotaService.forceTiersForBridge()
-            self?.applyClaudeQuota(tiers)
+            let read = await QuotaService.forceRead()
+            self?.applyClaudeQuota(read)
         }
     }
 
-    func applyClaudeQuota(_ tiers: [QuotaTier]) {
-        quota[.claude] = tiers.map(QuotaReading.init)
-        claudePlanLabel = tiers.lazy.compactMap(\.planLabel).first
+    func applyClaudeQuota(_ read: QuotaRead) {
+        quota[.claude] = read.tiers.map(QuotaReading.init)
+        claudePlanLabel = read.tiers.lazy.compactMap(\.planLabel).first
+        claudeQuotaProblem = read.problem
     }
 
     /// 联网取 Antigravity 官方额度（30s actor 内节流）。设置面板展开或勾选时触发。
@@ -260,12 +263,12 @@ final class PanelModel: ObservableObject {
                 }
                 self.reloadWidgetsThrottled()
                 // 官方额度：仅当有额度码片开启时才查（默认关 → 不读凭据、不联网）。
-                // 走 QuotaCache（查询闸门 + stale-if-error + 落盘），与 embed 的 get_quota 共享同一份
-                // 缓存；失败时保留上次值，限流(429)时按 Retry-After 暂停。独立 Task：网络耗时不阻塞下轮 reload。
+                // 走 QuotaCache（查询闸门 + 睡眠闸门 + 失败分类 + 落盘），与 embed 的 get_quota 共享同一份缓存；
+                // 瞬时失败保留上次值、确定性失败清空并给出原因，限流(429)后下一个 5 分钟照常再查。独立 Task：网络耗时不阻塞下轮 reload。
                 if self.mbAnyQuotaOn {
                     Task { [weak self] in
-                        let tiers = await QuotaService.fetchTiersForBridge()
-                        self?.applyClaudeQuota(tiers)
+                        let read = await QuotaService.read()
+                        self?.applyClaudeQuota(read)
                     }
                 }
             }

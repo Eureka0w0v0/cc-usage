@@ -1,8 +1,7 @@
 import XCTest
 
-// Claude 额度接口的查询闸门（QuotaThrottle）、Retry-After 解析、落盘快照（QuotaSnapshot）。
-// 回归背景（2026-11-20）：账号被限流后，CC Usage 不看 Retry-After、照旧每 5 分钟打一次；额度只在内存里，
-// 重启后限流没解除前菜单栏的 7D 码片一直是空的。
+// Claude 额度接口的查询闸门（QuotaThrottle：5 分钟一次，手动刷新不受限）、Retry-After 解析（只进日志）、落盘快照（QuotaSnapshot）。
+// 2026-11-20 起额度落盘（重启后先显示上次的数）；2026-12-07 起 429 不再暂停（照抄 cc-switch，见 QuotaCacheTests）。
 final class QuotaThrottleTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -14,29 +13,6 @@ final class QuotaThrottleTests: XCTestCase {
         XCTAssertFalse(throttle.mayFetch(now: t0.addingTimeInterval(299), force: false))
         XCTAssertTrue(throttle.mayFetch(now: t0.addingTimeInterval(300), force: false))
         XCTAssertTrue(throttle.mayFetch(now: t0.addingTimeInterval(1), force: true), "手动刷新不受间隔限制")
-    }
-
-    // 负责杀的变异体：不读 Retry-After（固定 30 分钟）/ 暂停期间手动刷新照打 / 到点后仍不放行。
-    func testRateLimitPausesForRetryAfterEvenForManualRefresh() {
-        var throttle = QuotaThrottle()
-        throttle.recordAttempt(at: t0)
-        throttle.recordRateLimited(at: t0, retryAfter: 3600)
-        XCTAssertEqual(throttle.blockedUntil, t0.addingTimeInterval(3600))
-        XCTAssertFalse(throttle.mayFetch(now: t0.addingTimeInterval(3599), force: false))
-        XCTAssertFalse(throttle.mayFetch(now: t0.addingTimeInterval(3599), force: true))
-        XCTAssertTrue(throttle.mayFetch(now: t0.addingTimeInterval(3600), force: false))
-    }
-
-    // 负责杀的变异体：没给 Retry-After 就不暂停 / 默认时长写错 / 不钳上限（坏头把额度永久关掉）/ 负数不钳到 0。
-    func testMissingOrAbsurdRetryAfterIsBounded() {
-        var throttle = QuotaThrottle()
-        throttle.recordRateLimited(at: t0, retryAfter: nil)
-        XCTAssertEqual(throttle.blockedUntil, t0.addingTimeInterval(30 * 60))
-        throttle.recordRateLimited(at: t0, retryAfter: 10 * 86_400)
-        XCTAssertEqual(throttle.blockedUntil, t0.addingTimeInterval(6 * 3600))
-        throttle.recordRateLimited(at: t0, retryAfter: -60)
-        XCTAssertEqual(throttle.blockedUntil, t0)
-        XCTAssertTrue(throttle.mayFetch(now: t0, force: false), "钳到 0 就等于不暂停")
     }
 
     // 负责杀的变异体：不认整数秒 / 不去空白 / 认了负数、小数或带单位的写法 / 不认 HTTP 日期 / 过去的日期给出负数。
@@ -63,11 +39,11 @@ final class QuotaThrottleTests: XCTestCase {
         XCTAssertEqual(QuotaSnapshot.live(tiers, now: t0).map(\.name), ["seven_day", "seven_day_opus"])
     }
 
-    // 负责杀的变异体：落盘丢字段（套餐名、闸门状态）/ 坏数据不报错而是读成空快照。
+    // 负责杀的变异体：落盘丢字段（套餐名、上次查询时刻）/ 坏数据不报错而是读成空快照。
     func testSnapshotRoundTripsThroughData() throws {
         let snapshot = QuotaSnapshot(
             tiers: [QuotaTier(name: "seven_day", utilization: 42.5, resetsAt: t0, planLabel: "Ultra")],
-            lastAttempt: t0, blockedUntil: t0.addingTimeInterval(600))
+            lastAttempt: t0)
         XCTAssertEqual(try QuotaSnapshot.decode(snapshot.encoded()), snapshot)
         XCTAssertThrowsError(try QuotaSnapshot.decode(Data("not json".utf8)))
     }

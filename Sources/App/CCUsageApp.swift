@@ -10,6 +10,8 @@ struct CCUsageApp: App {
         let store = UsageStore()
         self.store = store
         _model = StateObject(wrappedValue: PanelModel(store: store))
+        // 电脑睡着（系统睡眠中的维护唤醒、屏幕关着）时额度缓存不查、不请 Claude Code 刷新令牌
+        WakeMonitor.start(QuotaCache.shared.wake)
     }
 
     var body: some Scene {

@@ -29,12 +29,50 @@ import os
 
 // QuotaTier 定义见 Sources/Shared/Quota/ClaudeQuotaParsing.swift。
 
-/// 这一轮查不到额度的原因（作为 Result 的 Failure，需符合 Error）。界面上保留上次的额度（首次是「—」），原因只进日志。
+/// 这一轮查不到额度的原因（作为 Result 的 Failure，需符合 Error）。分两类（对齐 cc-switch `isTransientUsageError`）：
+/// 瞬时的（一会儿就好）保留上次的数；确定性的清掉旧数、在菜单栏弹窗给出原因（见 QuotaCache.settle）。
 enum QuotaStatus: Error, Equatable, Sendable {
-    case noCredential     // Keychain / 文件都读不到凭据
-    case expired          // token 过期或鉴权失败(401/403)
-    case rateLimited(retryAfter: TimeInterval?)   // HTTP 429；retryAfter = 服务端要求再等的秒数（没给为 nil）
-    case failed(String)   // 网络 / 解析等其它错误
+    case noCredential     // 没有 Claude Code 登录：钥匙串和凭据文件里都没有
+    case signedOut        // 有登录记录，但 Claude Code 已判它失效、清空了令牌：要重新登录
+    case expired          // token 过期或鉴权失败(401/403)，Claude Code 也没刷新成功
+    case rateLimited(retryAfter: TimeInterval?)   // HTTP 429；retryAfter = 服务端说的再等几秒（没给为 nil），只进日志
+    case serverError(Int) // 瞬时：HTTP 5xx。和断网分开：令牌过期时 5xx 照样请 Claude Code 刷新（上游这时拿到的是响应）
+    case unreachable(String)  // 瞬时：断网、超时、没有响应、钥匙串这次读不了、电脑要睡了
+    case failed(String)   // 确定性：响应解析失败、其它 4xx、凭据文件坏了
+
+    /// 瞬时失败：一会儿就好，保留上次的数（上游再加 10 分钟上限；这里保留到重置时刻，见 2026-11-20 规格方案 A）。
+    var isTransient: Bool {
+        switch self {
+        case .rateLimited, .serverError, .unreachable: return true
+        case .noCredential, .signedOut, .expired, .failed: return false
+        }
+    }
+
+    /// 确定性失败在界面上怎么说；瞬时失败没有（继续显示上次的数）。
+    var problem: QuotaProblem? {
+        switch self {
+        case .noCredential, .signedOut: return .signedOut
+        case .expired: return .loginExpired
+        case .failed: return .failed
+        case .rateLimited, .serverError, .unreachable: return nil
+        }
+    }
+}
+
+/// 额度读不到、而且不是一会儿就好的原因：菜单栏弹窗据此提示（文案在 MenuBarPanel）。
+enum QuotaProblem: Equatable, Sendable {
+    /// 没有可用的 Claude Code 登录（没登过，或登录已失效）：在终端重新登录
+    case signedOut
+    /// 令牌被拒，Claude Code 也没刷新成功
+    case loginExpired
+    /// 其它确定性失败（响应解析失败、其它 4xx、凭据文件坏了），原因在日志里
+    case failed
+}
+
+/// 一次读取交给界面的：现在能显示的各档额度，和（确定性失败时）读不到的原因。
+struct QuotaRead: Equatable, Sendable {
+    var tiers: [QuotaTier]
+    var problem: QuotaProblem?
 }
 
 // MARK: - 进程内共享额度缓存
@@ -75,15 +113,21 @@ struct QuotaSnapshotStore: Sendable {
 ///
 /// widget 侧：一份进程内共享缓存 + 查询闸门（QuotaThrottle）。原生额度定时器（若启用）与 embed 的 `get_quota`
 /// 桥接两条读取路径都经过这里，平时合计 **≤1 次 / 5min** 命中 `api.anthropic.com/api/oauth/usage`。
-/// 与上游不同的两点（2026-11-20）：
-/// - 被限流（429）后按 `Retry-After` 暂停（没给先停 30 分钟），暂停期间手动刷新也不打——上游照旧每 5 分钟打，
-///   限流期间只会把限流拖长，同账号的 Claude Code 状态栏也跟着拿不到数；
-/// - 上次成功的额度和闸门状态落盘（QuotaSnapshot），重启后先显示上次的数、暂停期间不会一启动就再打。
-/// 失败/429/无凭据一律保留上次成功数据（stale-if-error）；过了重置时刻的档不再显示。
+/// 被限流（429）和上游一样不暂停，下一个 5 分钟照常查（2026-12-07）：实测限流锁在当时那份令牌上，Claude Code 一换新令牌
+/// 就能查；以前按 Retry-After 暂停，令牌换新以后还干等到锁解除。
+/// 与上游不同的几点：
+/// - 上次成功的额度和上次查询时刻落盘（QuotaSnapshot，2026-11-20），重启后先显示上次的数、5 分钟内不会一启动就再打；
+/// - 失败按 cc-switch `resolveDisplayUsage` 分两类——瞬时的保留上次成功数据（上游只保留 10 分钟，这里保留到重置时刻），
+///   确定性的清掉旧数并给出原因（见 settle，2026-12-02）；
+/// - 电脑睡着（系统睡眠中的维护唤醒、屏幕关着）时不查（见 WakeGate，2026-12-02）。过了重置时刻的档不再显示。
 actor QuotaCache {
     static let shared = QuotaCache(store: .userDefaults)
 
-    private var tiers: [QuotaTier]          // 上次成功数据；失败不清空 → stale-if-error
+    /// 电脑醒着才查。系统通知由 App 在组装处接上来（WakeMonitor）。
+    nonisolated let wake: WakeGate
+    private var tiers: [QuotaTier]          // 上次成功数据；瞬时失败不清空，确定性失败清空
+    /// 上一次确定性失败的原因；成功后清掉。只在内存：重启后等第一次查询再有（码片的「—」靠落盘的空 tiers）。
+    private var problem: QuotaProblem?
     private var throttle: QuotaThrottle
     /// 在途查询（并发去重 + 首屏等待）：启动时菜单栏先发起查询、面板 1–2s 后跟着读，
     /// 若只看节流闸门会拿到「窗口内但缓存还空」的空数组 → 徽标 "—" 干等 20s。
@@ -92,23 +136,39 @@ actor QuotaCache {
     private let store: QuotaSnapshotStore
     private let now: @Sendable () -> Date
 
-    init(store: QuotaSnapshotStore, now: @escaping @Sendable () -> Date = { Date() }) {
+    init(store: QuotaSnapshotStore, wake: WakeGate = WakeGate(), now: @escaping @Sendable () -> Date = { Date() }) {
         self.store = store
+        self.wake = wake
         self.now = now
         let snapshot = store.load()
         tiers = snapshot?.tiers ?? []
-        throttle = QuotaThrottle(lastAttempt: snapshot?.lastAttempt, blockedUntil: snapshot?.blockedUntil)
+        throttle = QuotaThrottle(lastAttempt: snapshot?.lastAttempt)
     }
 
-    /// 现在能显示的额度（过了重置时刻的档丢掉）。
-    private var current: [QuotaTier] { QuotaSnapshot.live(tiers, now: now()) }
+    /// 现在能显示的（过了重置时刻的档丢掉）。
+    private var current: QuotaRead { QuotaRead(tiers: QuotaSnapshot.live(tiers, now: now()), problem: problem) }
 
     private func persist() {
-        store.save(QuotaSnapshot(tiers: tiers, lastAttempt: throttle.lastAttempt, blockedUntil: throttle.blockedUntil))
+        store.save(QuotaSnapshot(tiers: tiers, lastAttempt: throttle.lastAttempt))
+    }
+
+    /// 一次查询的结果之后该显示什么（纯函数；发起方回填和搭车方都经它，先后顺序不影响结果）。对齐 cc-switch
+    /// `resolveDisplayUsage`：
+    /// - 成功 → 换成新数、原因清掉；空结果保留上次的数（本应用原有取舍）。
+    /// - 瞬时失败 → 原样保留（上次的数和原因都不动）。
+    /// - 确定性失败 → 清掉旧数、记下原因：旧数已不可信，再显示会把「要重新登录」藏起来（2026-12-02：登录被清空后，
+    ///   码片挂着失效前的百分比过了一天）。
+    static func settle(_ result: Result<[QuotaTier], QuotaStatus>, tiers: [QuotaTier], problem: QuotaProblem?)
+        -> (tiers: [QuotaTier], problem: QuotaProblem?) {
+        switch result {
+        case .success(let fresh): return (fresh.isEmpty ? tiers : fresh, nil)
+        case .failure(let status) where status.isTransient: return (tiers, problem)
+        case .failure(let status): return ([], status.problem)
+        }
     }
 
     /// 发起一次真实查询并挂为在途。查询前先记下时刻并落盘：查询中途退出、重启后也不会立刻再打。
-    private func launch(_ fetch: @Sendable @escaping () async -> Result<[QuotaTier], QuotaStatus>) async -> [QuotaTier] {
+    private func launch(_ fetch: @Sendable @escaping () async -> Result<[QuotaTier], QuotaStatus>) async -> QuotaRead {
         throttle.recordAttempt(at: now())
         persist()
         let task = Task<Result<[QuotaTier], QuotaStatus>, Never> { await fetch() }
@@ -119,76 +179,89 @@ actor QuotaCache {
         return current
     }
 
-    /// 成功（非空）→ 回填并落盘；429 → 按 Retry-After 暂停并落盘；其它失败 / 空结果 → 保留上次成功数据。
+    /// 按 settle 回填并落盘（确定性失败清空的旧数也要落盘，免得重启后复活）。
     private func apply(_ result: Result<[QuotaTier], QuotaStatus>) {
-        switch result {
-        case .success(let fresh) where !fresh.isEmpty:
-            tiers = fresh
-        case .failure(.rateLimited(let retryAfter)):
-            throttle.recordRateLimited(at: now(), retryAfter: retryAfter)
-        default:
-            return
-        }
+        (tiers, problem) = Self.settle(result, tiers: tiers, problem: problem)
         persist()
     }
 
     /// 缓存优先取额度（`get_quota` 桥接与菜单栏定时刷新用）：
     /// - 有查询在途 → await 同一次请求（首屏拿真值，不再撞「窗口内但缓存空」）。
-    /// - 闸门不放行（5 分钟内、或限流暂停中）→ 直接返回上次快照，**绝不打官方接口**。
-    /// - 否则发起查询；失败/429/无凭据 → 保留上次成功数据。
-    func read(fetch: @Sendable @escaping () async -> Result<[QuotaTier], QuotaStatus>) async -> [QuotaTier] {
+    /// - 电脑睡着，或闸门不放行（5 分钟内）→ 直接返回上次的结果，**绝不打官方接口**，也不记查询时刻。
+    /// - 否则发起查询，结果按 settle 处理。
+    func read(fetch: @Sendable @escaping () async -> Result<[QuotaTier], QuotaStatus>) async -> QuotaRead {
         if let inflight { return await joinInflight(inflight) }
-        guard throttle.mayFetch(now: now(), force: false) else { return current }
+        guard wake.isAwake, throttle.mayFetch(now: now(), force: false) else { return current }
         return await launch(fetch)
     }
 
-    /// 搭车在途请求时同样享受「失败保留上次成功数据」：`inflight.value` 是 **原始**
-    /// 结果，失败时直接返回会让搭车方把额度徽标刷成空，而发起方却拿着完好的缓存——同一次刷新里两边不一致。
-    /// 不写成「await 后读 self.tiers」是因为发起方回填 `tiers` 与本方恢复执行同为
-    /// actor 上的独立任务，先后顺序无保证；改按结果判断则与顺序无关。
-    private func joinInflight(_ task: Task<Result<[QuotaTier], QuotaStatus>, Never>) async -> [QuotaTier] {
-        if case .success(let fresh) = await task.value, !fresh.isEmpty {
-            return QuotaSnapshot.live(fresh, now: now())
-        }
-        return current
+    /// 搭车在途请求时和发起方看到同样的结果：`inflight.value` 是 **原始** 结果，交给 settle 算，而不是「await 后读
+    /// self.tiers」——发起方回填与本方恢复执行同为 actor 上的独立任务，先后顺序无保证；按结果算则与顺序无关
+    /// （瞬时失败两边都保留上次的数，确定性失败两边都清空）。
+    private func joinInflight(_ task: Task<Result<[QuotaTier], QuotaStatus>, Never>) async -> QuotaRead {
+        let settled = Self.settle(await task.value, tiers: tiers, problem: problem)
+        return QuotaRead(tiers: QuotaSnapshot.live(settled.tiers, now: now()), problem: settled.problem)
     }
 
     /// 强制取一次，用于用户手动动作（如在菜单栏勾选「额度」码片）：不受 5 分钟间隔限制，
-    /// 但限流暂停期间照样不打（返回上次快照）。已有在途请求时复用它。
+    /// 但电脑睡着时照样不打（返回上次的结果）。已有在途请求时复用它。
     /// 仅供低频用户交互调用（不放进定时器）。
-    func forceRefresh(fetch: @Sendable @escaping () async -> Result<[QuotaTier], QuotaStatus>) async -> [QuotaTier] {
+    func forceRefresh(fetch: @Sendable @escaping () async -> Result<[QuotaTier], QuotaStatus>) async -> QuotaRead {
         if let inflight { return await joinInflight(inflight) }
-        guard throttle.mayFetch(now: now(), force: true) else { return current }
+        guard wake.isAwake, throttle.mayFetch(now: now(), force: true) else { return current }
         return await launch(fetch)
     }
 }
 
 // MARK: - 额度查询入口（菜单栏 PanelModel 与 embed 桥接 get_quota 共用）
 
-/// 纯静态命名空间：两条读取路径都经同一份 `QuotaCache`（查询闸门 + 在途去重 +
-/// stale-if-error + 落盘）——这正是「菜单栏与面板的额度数字永远一致」的机制所在。
-/// 读不到凭据 / 请求失败一律返回上次成功值（从没成功过时为空数组，前端徽标显示 "—"）。
+/// 纯静态命名空间：两条读取路径都经同一份 `QuotaCache`（查询闸门 + 睡眠闸门 + 在途去重 + 失败分类 + 落盘）
+/// ——这正是「菜单栏与面板的额度数字永远一致」的机制所在。
 enum QuotaService {
-    /// 缓存优先取额度（定时刷新用）：节流窗口内只读共享缓存，绝不打官方接口。
-    static func fetchTiersForBridge() async -> [QuotaTier] {
-        await QuotaCache.shared.read { await ClaudeQuotaFetch(recovery: .shared).run() }
+    /// 缓存优先取额度（菜单栏定时刷新、主窗口 get_quota）：节流窗口内、电脑睡着时只读共享缓存，绝不打官方接口。
+    static func read() async -> QuotaRead {
+        let cache = QuotaCache.shared
+        return await cache.read { await fetch(cache).run() }
     }
 
-    /// 强制取一次（不受 5 分钟间隔限制，限流暂停期间除外）：仅供低频用户交互（勾选额度码片）调用。
-    static func forceTiersForBridge() async -> [QuotaTier] {
-        await QuotaCache.shared.forceRefresh { await ClaudeQuotaFetch(recovery: .shared).run() }
+    /// 强制取一次（不受 5 分钟间隔限制，电脑睡着时除外）：仅供低频用户交互（勾选额度码片）调用。
+    static func forceRead() async -> QuotaRead {
+        let cache = QuotaCache.shared
+        return await cache.forceRefresh { await fetch(cache).run() }
+    }
+
+    private static func fetch(_ cache: QuotaCache) -> ClaudeQuotaFetch {
+        ClaudeQuotaFetch(recovery: .shared, isAwake: { cache.wake.isAwake })
     }
 }
 
-/// 一次真实查询：读凭据 → 调官方 /api/oauth/usage（令牌被拒就请 Claude Code 刷新、用它缓存的额度）→ 给每个 tier
-/// 附上套餐标签。几头都可注入，失败路径能测。
+/// 一次真实查询（照抄 cc-switch `get_local_claude_quota`）：读凭据 → 调官方 /api/oauth/usage（令牌被拒，或令牌本地已过期而
+/// 这次没查到，就请 Claude Code 刷新、用它缓存的额度）→ 给每个 tier 附上套餐标签。几头都可注入，失败路径能测。
 struct ClaudeQuotaFetch: Sendable {
     var readCredential: @Sendable () -> Result<ClaudeCredential, QuotaStatus> = { ClaudeCredentialReader.read() }
     var planDisplayName: @Sendable () -> String? = { ClaudeConfigReader.planDisplayName() }
     var query: @Sendable (String) async -> Result<[QuotaTier], QuotaStatus> = { await ClaudeUsageAPI.query(token: $0) }
     var report: @Sendable (QuotaStatus) -> Void = { ClaudeQuotaFetch.log($0) }
-    /// 令牌被拒以后请 Claude Code 刷新（ClaudeLoginRecovery）。没有默认值：测试必须换成假的，免得真去跑 claude。
+    /// 令牌过期或被拒以后请 Claude Code 刷新（ClaudeLoginRecovery）。没有默认值：测试必须换成假的，免得真去跑 claude。
     let recovery: ClaudeLoginRecovery
+    /// 电脑是不是醒着（QuotaCache 的 WakeGate）。请 Claude Code 刷新令牌前再看一眼。没有默认值，理由同上。
+    let isAwake: @Sendable () -> Bool
+    /// 判令牌过没过期用的当前时刻。
+    var now: @Sendable () -> Date = { Date() }
+
+    /// 直接查没查到时，要不要请 Claude Code 跑 `/usage`（照抄 cc-switch `claude_quota_from` + `needs_cli_usage`）：
+    /// - 401/403（`.expired`）：要，不管本地看令牌过没过期；
+    /// - 断网、超时（`.unreachable`）：不要，原样交回（上游这时是 Err，`?` 直接传播）；
+    /// - 其它拿到了响应的失败（429、5xx、其它 4xx、坏响应体）：令牌本地已过期（待刷新或过期）才要。
+    ///   2026-12-07：过期令牌连撞 401 后被锁（429），锁只锁那份旧令牌，换新令牌就能查。
+    static func needsClaudeCode(_ direct: Result<[QuotaTier], QuotaStatus>, token: ClaudeTokenStatus) -> Bool {
+        switch direct {
+        case .success: return false
+        case .failure(.expired): return true
+        case .failure(.unreachable): return false
+        case .failure: return token != .valid
+        }
+    }
 
     private static let logger = Logger(subsystem: "com.ganxing.ccusage", category: "quota")
 
@@ -196,15 +269,20 @@ struct ClaudeQuotaFetch: Sendable {
     private static func log(_ status: QuotaStatus) {
         switch status {
         case .noCredential: logger.info("没有 Claude 登录，额度不可用")
+        case .signedOut:
+            logger.error("Claude Code 已退出登录（它判这份登录已失效、清空了令牌），额度读不到；在终端运行 claude auth login 重新登录")
         case .expired: logger.error("Claude 额度查询失败：令牌过期或鉴权失败")
         case .rateLimited(let retryAfter):
-            let wait = retryAfter.map { "服务端要求等 \(Int($0)) 秒" } ?? "没给 Retry-After，先停 30 分钟"
-            logger.error("Claude 额度查询失败：API 限流 (HTTP 429)，\(wait, privacy: .public)")
-        case .failed(let reason): logger.error("Claude 额度查询失败：\(reason, privacy: .public)")
+            let wait = retryAfter.map { "服务端说再等 \(Int($0)) 秒" } ?? "没给 Retry-After"
+            logger.error("Claude 额度查询失败：API 限流 (HTTP 429)，\(wait, privacy: .public)；5 分钟后照常再查")
+        case .serverError(let status):
+            logger.error("Claude 额度查询失败：API 错误 (HTTP \(status))")
+        case .unreachable(let reason), .failed(let reason):
+            logger.error("Claude 额度查询失败：\(reason, privacy: .public)")
         }
     }
 
-    /// 失败原因经 report 记下，再原样交给 QuotaCache（429 要按 Retry-After 暂停，其它失败保留上次成功值）。
+    /// 失败原因经 report 记下，再原样交给 QuotaCache（瞬时失败保留上次的数，确定性的清掉）。
     func run() async -> Result<[QuotaTier], QuotaStatus> {
         // 读凭据、读 Claude Code 配置都是阻塞操作（spawn security / 读文件），放后台线程
         let (credResult, displayName) = await Task.detached(priority: .utility) { [readCredential, planDisplayName] in
@@ -219,7 +297,7 @@ struct ClaudeQuotaFetch: Sendable {
             return .failure(status)
         }
 
-        switch await queryOrRecover(cred.accessToken) {
+        switch await queryOrRecover(cred) {
         case .success(var tiers):
             let plan = ClaudePlan.label(displayName: displayName, subscriptionType: cred.subscriptionType,
                                         rateLimitTier: cred.rateLimitTier)
@@ -231,15 +309,14 @@ struct ClaudeQuotaFetch: Sendable {
         }
     }
 
-    /// 直接查官方接口；令牌被拒（这次 401/403，或这份令牌以前就被拒过、不再查）就请 Claude Code 刷新，用它缓存的额度。
-    /// 限流、网络错误原样交回：429 要按 Retry-After 暂停，网络抖一下不能把令牌记成被拒的。
-    private func queryOrRecover(_ token: String) async -> Result<[QuotaTier], QuotaStatus> {
-        let fingerprint = TokenFingerprint.of(token)
-        if await !recovery.isRejected(fingerprint) {
-            let direct = await query(token)
-            guard case .failure(.expired) = direct else { return direct }
-            await recovery.reject(fingerprint)
-        }
+    /// 照抄上游：令牌过期了也先拿它直接查一次；没查到、按 needsClaudeCode 是令牌的问题，就请 Claude Code 刷新，用它缓存的额度
+    /// （account_quota_with_cache）；缓存不够新就报过期（上游这时交回的也是「过期」那条结果）。每次都照常拿钥匙串里的令牌查。
+    private func queryOrRecover(_ credential: ClaudeCredential) async -> Result<[QuotaTier], QuotaStatus> {
+        let direct = await query(credential.accessToken)
+        guard Self.needsClaudeCode(direct, token: credential.expiry.status(now: now())) else { return direct }
+        // 刷新令牌前再看一眼：查询途中刚好入睡的话，刷新会被睡眠扯断、把登录弄丢（2026-12-02）。按瞬时失败交回，醒来再刷新。
+        // 上游没有这一层。
+        guard isAwake() else { return .failure(.unreachable("电脑要睡了，醒来再请 Claude Code 刷新令牌")) }
         guard let tiers = await recovery.recover() else { return .failure(.expired) }
         return .success(tiers)
     }
@@ -259,14 +336,13 @@ enum ClaudeCredentialReader {
         // 来源 1：macOS Keychain。上游取 $USER；从访达启动时环境里没有它的话退回登录名（同一个值）。
         let env = ProcessInfo.processInfo.environment["USER"] ?? ""
         let user = env.isEmpty ? NSUserName() : env
-        if let credential = ClaudeKeychainLookup.select(user: user, run: runSecurity) {
-            return .success(credential)
-        }
-        // 来源 2：~/.claude/.credentials.json
+        let keychain = ClaudeKeychainLookup.select(user: user, run: runSecurity)
+        if case .found(let credential) = keychain { return .success(credential) }
+        // 来源 2：~/.claude/.credentials.json（钥匙串没给出可用登录时照旧读它，同上游）
         let path = (NSHomeDirectory() as NSString)
             .appendingPathComponent(".claude/.credentials.json")
         guard FileManager.default.fileExists(atPath: path) else {
-            return .failure(.noCredential)
+            return .failure(statusWithoutFile(keychain))
         }
         guard let content = try? String(contentsOfFile: path, encoding: .utf8) else {
             return .failure(.failed("读取凭据文件失败"))
@@ -274,12 +350,25 @@ enum ClaudeCredentialReader {
         switch ClaudeCredentialParser.parse(content) {
         case .success(let credential):
             return .success(credential)
+        case .failure(.signedOut):
+            return .failure(.signedOut)
         case .failure(.invalidJSON):
             return .failure(.failed("凭据 JSON 解析失败"))
         case .failure(.missingOAuthEntry):
             return .failure(.failed("凭据中缺少 OAuth 条目"))
         case .failure(.missingAccessToken):
             return .failure(.failed("accessToken 为空或缺失"))
+        }
+    }
+
+    /// 钥匙串没给出可用登录、也没有凭据文件时报什么：登录已失效 → 要重新登录；没有条目 → 没登录；
+    /// 钥匙串这次读不了 → 瞬时（不知道有没有登录，不能冒充「没登录」把额度清掉）。
+    static func statusWithoutFile(_ keychain: ClaudeKeychainLookup.Outcome) -> QuotaStatus {
+        switch keychain {
+        case .signedOut: return .signedOut
+        case .notFound: return .noCredential
+        // found 走不到这里（read 先交回了凭据），归到读不了只为穷举
+        case .unreadable, .found: return .unreachable("钥匙串读不了（security 起不来、超时或报错）")
         }
     }
 
@@ -350,24 +439,28 @@ enum ClaudeUsageAPI {
         do {
             (data, resp) = try await URLSession.shared.data(for: req)
         } catch {
-            return .failure(.failed("网络错误: \(error.localizedDescription)"))
+            return .failure(.unreachable("网络错误: \(error.localizedDescription)"))
         }
 
         guard let http = resp as? HTTPURLResponse else {
-            return .failure(.failed("无 HTTP 响应"))
+            return .failure(.unreachable("无 HTTP 响应"))
         }
         return interpret(status: http.statusCode, retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
                          body: data, now: Date())
     }
 
-    /// HTTP 响应 → 额度或失败原因（纯函数，可测）。401/403 是令牌问题；429 带上服务端要求再等的秒数，
-    /// QuotaCache 据此暂停查询；其它非 2xx 和解析失败都记原因、保留上次的数。
+    /// HTTP 响应 → 额度或失败原因（纯函数，可测）。401/403 是令牌问题；429 带上服务端说的再等几秒（只进日志）。
+    /// 其它失败按 cc-switch `isTransientUsageError` 分：5xx 是瞬时的（保留上次的数），其它 4xx 和响应体解析失败是确定性的
+    /// （清掉旧数、给出原因）。
     static func interpret(status: Int, retryAfter: String?, body: Data, now: Date) -> Result<[QuotaTier], QuotaStatus> {
         if status == 401 || status == 403 {
             return .failure(.expired)
         }
         if status == 429 {
             return .failure(.rateLimited(retryAfter: RetryAfter.seconds(retryAfter, now: now)))
+        }
+        if (500..<600).contains(status) {
+            return .failure(.serverError(status))
         }
         guard (200..<300).contains(status) else {
             return .failure(.failed("API 错误 (HTTP \(status))"))
