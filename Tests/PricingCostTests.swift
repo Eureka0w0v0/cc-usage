@@ -32,6 +32,12 @@ final class PricingCostTests: XCTestCase {
         XCTAssertTrue(ModelPricing.billableInputSQL("l", hasSemantics: false).contains(fragment))
     }
 
+    /// 名单本身（对齐 sql_helpers.rs 的 CACHE_INCLUSIVE_APP_TYPES）。agy 是上游 v4.0.46 `80bbfbc03` 加的：它的代理行同
+    /// Gemini 口径；会话导入行逐行标成 fresh，不受影响。负责杀的变异体：漏掉 agy。
+    func testCacheInclusiveAppsFollowUpstream() {
+        XCTAssertEqual(UsageStore.cacheInclusiveApps, "('codex','gemini','grokbuild','agy')")
+    }
+
     func testMoneyWireFormatHasSixDecimals() {
         XCTAssertEqual(Fmt.usd6(1.5), "1.500000")
         XCTAssertEqual(Fmt.usd6(0), "0.000000")

@@ -110,4 +110,22 @@ final class SessionProviderNameTests: XCTestCase {
             XCTAssertEqual(filtered.requests, 1, name)
         }
     }
+
+    /// v4.0.41 ~ v4.0.48 新增的会话来源（CodeBuddy、ZCode、Qoder 国际版和国内版）。Qoder 两个版本同一个 app_type、两个占位 id。
+    /// 负责杀的变异体：漏掉任一分支 / 名字抄错（按名字筛选会对不上）。
+    func testCodeBuddyZCodeAndQoderSessionProvidersRenderReadableNames() throws {
+        let t = Fixture.ts(2026, 12, 14, 12)
+        for (app, provider) in [("codebuddy", "_codebuddy_session"), ("zcode", "_zcode_session"),
+                                ("qoder", "_qoder_session"), ("qoder", "_qoder_cn_session")] {
+            try Fixture.insertLog(dbPath, id: provider, app: app, model: "glm-5.4", input: 100, output: 10, cost: 1,
+                                  createdAt: t, dataSource: String(provider.dropFirst()), providerId: provider, semantics: 2)
+        }
+        let names = Set(try store.providerStats(LogQueryFilter()).map(\.providerName))
+        XCTAssertEqual(names, ["CodeBuddy (Session)", "ZCode (Session)", "Qoder CLI (Session)", "Qoder CLI CN (Session)"])
+        for name in names {
+            let filtered = try store.rangeSummary(UsageFilter(start: t - 60, end: t + 60, providerName: name),
+                                                  calendar: Fixture.cal)
+            XCTAssertEqual(filtered.requests, 1, name)
+        }
+    }
 }

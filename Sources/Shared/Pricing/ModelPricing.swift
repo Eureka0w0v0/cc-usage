@@ -464,11 +464,11 @@ public enum ModelPricing {
     /// 原样返回 input，这边按 `saturating_sub` 归 0。定价路径必须跟
     /// `maybe_backfill_log_costs` 走，不能图省事复用 freshInput。
     ///
-    /// Claude 的 input_tokens 本来就是 fresh，只有 cache-inclusive 的三个 app
-    /// （codex/gemini/grokbuild）需要扣减。旧实现直接拿原始 input_tokens 计价，
+    /// Claude 的 input_tokens 本来就是 fresh，只有 cache-inclusive 的四个 app
+    /// （codex/gemini/grokbuild/agy）需要扣减。旧实现直接拿原始 input_tokens 计价，
     /// 相当于把 cache_read 既算进 input 又按 cache 单价算一遍——实测可高出 5 倍。
     public static func billableInputSQL(_ a: String, hasSemantics: Bool) -> String {
-        let cacheInclusive = "\(a).app_type IN ('codex','gemini','grokbuild')"
+        let cacheInclusive = "\(a).app_type IN ('codex','gemini','grokbuild','agy')"
         guard hasSemantics else {
             // schema < 13：无 semantics 列，全部按 legacy（input 含 cache_read）处理。
             return "CASE WHEN \(cacheInclusive) THEN MAX(\(a).input_tokens - \(a).cache_read_tokens, 0) ELSE \(a).input_tokens END"

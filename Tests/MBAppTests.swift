@@ -6,14 +6,15 @@ final class MBAppTests: XCTestCase {
     func testMenuBarOrderIsUnchanged() {
         XCTAssertEqual(MBApp.allCases.map(\.rawValue),
                        ["claude", "codex", "gemini", "opencode", "agy", "grokbuild", "pi", "mcode", "kimi", "omp", "dsh",
-                        "copilot", "workbuddy"])
+                        "copilot", "workbuddy", "codebuddy", "zcode", "qoder"])
     }
 
     /// 负责杀的变异体：设置面板直接 ForEach(allCases)，Antigravity 跑到 OpenCode 后面。
     func testSettingsOrderKeepsAntigravityAfterMiniMax() {
         XCTAssertEqual(MBApp.settingsOrder.map(\.title),
                        ["Claude", "Codex", "Gemini", "OpenCode", "Grok", "Pi", "MiniMax Code", "Antigravity",
-                        "Kimi Code", "Oh My Pi", "DeepSeek Harness", "Copilot CLI", "WorkBuddy"])
+                        "Kimi Code", "Oh My Pi", "DeepSeek Harness", "Copilot CLI", "WorkBuddy",
+                        "CodeBuddy CLI", "ZCode", "Qoder CLI"])
     }
 
     func testSettingsOrderListsEveryAppOnce() {
@@ -28,13 +29,14 @@ final class MBAppTests: XCTestCase {
                               .opencode: "mb.group.opencode", .agy: "mb.group.antigravity", .grokbuild: "mb.group.grok",
                               .pi: "mb.group.pi", .mcode: "mb.group.mcode", .kimi: "mb.group.kimi", .omp: "mb.group.omp",
                               .dsh: "mb.group.dsh", .copilot: "mb.group.copilot",
-                              .workbuddy: "mb.group.workbuddy"])
+                              .workbuddy: "mb.group.workbuddy", .codebuddy: "mb.group.codebuddy",
+                              .zcode: "mb.group.zcode", .qoder: "mb.group.qoder"])
     }
 
     func testQuotaNotes() {
         for app in [MBApp.claude, .codex, .agy] { XCTAssertNil(app.quotaNote, "\(app) 有额度数据") }
         for app in [MBApp.gemini, .opencode, .grokbuild, .pi, .mcode] { XCTAssertEqual(app.quotaNote, "No quota API") }
-        for app in [MBApp.kimi, .omp, .dsh, .copilot, .workbuddy] {
+        for app in [MBApp.kimi, .omp, .dsh, .copilot, .workbuddy, .codebuddy, .zcode, .qoder] {
             XCTAssertEqual(app.quotaNote, "Not supported")
         }
     }
@@ -53,6 +55,7 @@ final class MBAppTests: XCTestCase {
         }
         XCTAssertEqual(MBApp.copilot.iconAsset, "brand-copilot")
         XCTAssertEqual(MBApp.workbuddy.iconAsset, "brand-workbuddy")
+        XCTAssertEqual([MBApp.codebuddy, .zcode, .qoder].map(\.iconAsset), ["brand-codebuddy", "brand-zcode", "brand-qoder"])
     }
 
     /// 其余持久化键：重构时最容易顺手「修」掉的就是这些字符串。

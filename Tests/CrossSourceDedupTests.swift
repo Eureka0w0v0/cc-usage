@@ -225,6 +225,41 @@ final class CrossSourceDedupTests: XCTestCase {
         XCTAssertEqual(try requestCount(around: t + 3 * day), 2, "来源是 codex_session 但 app 不是 codex，也不放宽")
     }
 
+    /// Claude 代理把响应里的模型改回客户端请求的模型（上游 v4.0.46 `504736135`，免得客户端丢掉带签名的思考块），会话日志
+    /// 记的就是客户端那个名字，代理行的 model 仍是上游真实模型：要按 request_model 才认得出是同一笔。
+    /// 代理行自己带 `session:<message_id>` 主键的不放宽——同一请求已经按主键去重了，再放宽会误伤另一条独立的请求。
+    /// 向量照搬上游 test_matching_proxy_log_matches_claude_request_model_after_response_rewrite。
+    private func insertClaudeAliasPair(_ tag: String, proxyId: String? = nil, requestModel: String?,
+                                       sessionApp: String = "claude", sessionSource: String = "session_log",
+                                       at t: Int64) throws {
+        try Fixture.insertLog(dbPath, id: proxyId ?? "proxy-\(tag)", app: "claude", model: "grok-4.5-build-free",
+                              input: 100, output: 20, cacheRead: 10, cacheCreation: 5, createdAt: t,
+                              dataSource: "proxy", providerId: "provider-cpa", requestModel: requestModel)
+        try Fixture.insertLog(dbPath, id: "session:msg_\(tag)", app: sessionApp, model: "claude-fable-5",
+                              input: 100, output: 20, cacheRead: 10, cacheCreation: 5, createdAt: t + 5,
+                              dataSource: sessionSource)
+    }
+
+    /// 杀变异体：没有 Claude 这一支 / 不看代理行的主键（有 `session:` 前缀的也放宽）/ 不限来源是 session_log /
+    /// 不限 app 是 claude / 空的或占位的 request_model 也放宽。
+    func testClaudeSessionDedupedAgainstRewrittenResponseModel() throws {
+        let t = Fixture.ts(2026, 12, 1, 12)
+        let day: Int64 = 86_400
+        try insertClaudeAliasPair("rewritten", requestModel: "claude-fable-5", at: t)
+        XCTAssertEqual(try requestCount(around: t), 1, "代理行的请求模型就是会话行的模型，应去重")
+        for (i, invalid) in [nil, "", "  ", "unknown", " UNKNOWN "].enumerated() {
+            let at = t + Int64(i + 1) * day
+            try insertClaudeAliasPair("invalid\(i)", requestModel: invalid, at: at)
+            XCTAssertEqual(try requestCount(around: at), 2, "request_model = \(invalid.map { "'\($0)'" } ?? "NULL") 不能放宽匹配")
+        }
+        let native = t + 10 * day
+        try insertClaudeAliasPair("other", proxyId: "session:msg_proxied", requestModel: "claude-fable-5", at: native)
+        XCTAssertEqual(try requestCount(around: native), 2, "代理行已带消息主键，另一条独立的请求不能算重复")
+        let wrongSource = t + 11 * day
+        try insertClaudeAliasPair("gem", requestModel: "claude-fable-5", sessionSource: "gemini_session", at: wrongSource)
+        XCTAssertEqual(try requestCount(around: wrongSource), 2, "来源不是 session_log 不放宽")
+    }
+
     // MARK: - 网关前缀（上游 v4.0.38 #9249）
 
     /// 代理行记的模型带网关 / 命名空间前缀（`antigravity/gemini-3.8-flash-high`），Codex 会话日志导入时把前缀剥了，

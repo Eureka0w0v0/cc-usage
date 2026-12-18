@@ -22,8 +22,9 @@ extension UsageStore {
              ELSE \(a).input_tokens END
         """
     }
-    /// input_tokens 含 cache 的应用（v13 口径，对齐 sql_helpers.rs）。
-    static let cacheInclusiveApps = "('codex','gemini','grokbuild')"
+    /// input_tokens 含 cache 的应用（v13 口径，对齐 sql_helpers.rs 的 CACHE_INCLUSIVE_APP_TYPES）。`agy` 是上游 v4.0.46 加的：
+    /// 它的代理行同 Gemini 口径，会话导入行逐行标成 fresh、不受影响。
+    static let cacheInclusiveApps = "('codex','gemini','grokbuild','agy')"
     /// cache 归一化 input（schema <13 旧库：无 input_token_semantics 列，行为与旧版完全一致）。
     static func freshInputLegacy(_ a: String) -> String {
         "CASE WHEN \(a).app_type IN ('codex','gemini') AND \(a).input_tokens >= \(a).cache_read_tokens THEN (\(a).input_tokens - \(a).cache_read_tokens) ELSE \(a).input_tokens END"
@@ -44,10 +45,14 @@ extension UsageStore {
             WHEN '_kimi_session' THEN 'Kimi Code (Session)'
             WHEN '_copilot_session' THEN 'Copilot CLI (Session)'
             WHEN '_workbuddy_session' THEN 'WorkBuddy (Session)'
+            WHEN '_codebuddy_session' THEN 'CodeBuddy (Session)'
             WHEN '_dsh_session' THEN 'DeepSeek Harness (Session)'
             WHEN '_dsh_account_session' THEN 'DeepSeek Harness (OAuth)'
+            WHEN '_qoder_session' THEN 'Qoder CLI (Session)'
+            WHEN '_qoder_cn_session' THEN 'Qoder CLI CN (Session)'
             WHEN '_mcode_session' THEN 'MiniMax Code (Session)'
             WHEN '_pi_session' THEN 'Pi (Session)'
+            WHEN '_zcode_session' THEN 'ZCode (Session)'
             WHEN '_omp_session' THEN 'Oh My Pi (Session)'
             ELSE \(l).provider_id END)
         """
@@ -134,6 +139,9 @@ extension UsageStore {
     /// Codex 会话日志记的是客户端填的模型别名，代理行的 model 是路由映射后的上游模型，两边对不上；
     /// 会话行是 Codex（app_type 和来源都是）时，代理行的 request_model 等于会话行的模型也算同一笔。
     /// request_model 为空或 `unknown` 不放宽——没有可用的别名时不能扩大这条启发式的范围。缺列同样省掉。
+    /// 上游 v4.0.46（#10108）起 Claude 也走这一支：代理把响应里的模型改回客户端请求的模型，会话日志记的就是客户端那个
+    /// 名字，代理行的 model 仍是上游真实模型。代理行自己带 `session:<message_id>` 主键的除外——同一请求已按主键去重，
+    /// 再放宽会把另一条独立的请求误判成重复。
     ///
     /// 模型比对（上游 v4.0.38 #9249，session_proxy_model_match_sql）：两边先剥网关 / 命名空间前缀（strippedModelPrefix），
     /// 剥完是空串的不算相等；`unknown` 先去空白再认；request_model 别名分支同样剥前缀。
@@ -147,10 +155,11 @@ extension UsageStore {
                                     AND proxy_dedup.input_token_semantics=0
                                     AND COALESCE(l.data_source,'proxy')='codex_session')
             """ : ""
-        let codexRequestModelAlias = hasRequestModel ? """
+        let requestModelAlias = hasRequestModel ? """
 
-                                OR (l.app_type='codex'
-                                    AND COALESCE(l.data_source,'proxy')='codex_session'
+                                OR (((l.app_type='codex' AND COALESCE(l.data_source,'proxy')='codex_session')
+                                     OR (l.app_type='claude' AND COALESCE(l.data_source,'proxy')='session_log'
+                                         AND proxy_dedup.request_id NOT LIKE 'session:%'))
                                     AND NULLIF(\(requestModel),'') IS NOT NULL
                                     AND LOWER(\(requestModel))<>'unknown'
                                     AND NULLIF(\(sessionModel),'') IS NOT NULL
@@ -171,7 +180,7 @@ extension UsageStore {
                            AND proxy_dedup.created_at BETWEEN l.created_at-\(dedupWindowSeconds) AND l.created_at+\(dedupWindowSeconds)
                            AND ((NULLIF(\(proxyModel),'') IS NOT NULL AND NULLIF(\(sessionModel),'') IS NOT NULL
                                  AND LOWER(\(proxyModel))=LOWER(\(sessionModel)))
-                                OR LOWER(TRIM(proxy_dedup.model))='unknown' OR LOWER(TRIM(l.model))='unknown'\(codexRequestModelAlias))))
+                                OR LOWER(TRIM(proxy_dedup.model))='unknown' OR LOWER(TRIM(l.model))='unknown'\(requestModelAlias))))
         """
     }
 
