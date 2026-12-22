@@ -312,7 +312,11 @@ public enum ModelPricing {
     ///   （`997108791`，同价）后于 2026-12-18 移除。
     ///
     /// 本区清空时空字典是正常状态，不是遗漏。
-    static let localExtras: [String: Row] = [:]
+    static let localExtras: [String: Row] = [
+        // 2026-12-22 核对官方定价页：价格与 5.5 相同，缓存读 0.05x（不是常规 0.1x）。上游到 v4.0.60 仍没收录。
+        "claude-opus-5-6": R(4, 20, 0.2, 5),  // Claude Opus 5.6
+        "claude-sonnet-5-6": R(2, 10, 0.1, 2.5),  // Claude Sonnet 5.6
+    ]
 
     /// 查价与 TEMP 兜底表用的全集。上游优先：用户在 cc-switch 改过的价、上游修正过的价
     /// 都不该被本地行盖掉。

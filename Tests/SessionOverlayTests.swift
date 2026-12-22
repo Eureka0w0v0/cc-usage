@@ -98,6 +98,24 @@ final class SessionOverlayTests: XCTestCase {
         XCTAssertEqual(r.totalCost, 0.3016, accuracy: 1e-12)
     }
 
+    // Opus 5.6：库里没有这个模型（cc-switch 到 v4.0.60 的 seed 都不含它）→ 回落内置表，按官方价 $4 / $20、
+    // 缓存读 $0.20、缓存写（没有 1 小时拆分，全按 5 分钟档）$5 计。
+    // 负责杀的变异体：删掉内置表 opus-5-6 行（成本归 0）/ 整行照抄 opus-5（0.5635）/
+    // 缓存读按 0.1x 录成 0.4（0.4508）/ 缓存写误录 1 小时档 8（0.2808）。
+    func testOpus56FallsBackToBuiltinAtOfficialPrices() throws {
+        _ = try writeSession([
+            #"{"type":"assistant","sessionId":"s1","timestamp":"2026-12-22T10:00:00Z","message":{"id":"o6","stop_reason":"end_turn","model":"claude-opus-5-6","usage":{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":1000000,"cache_creation_input_tokens":10000}}}"#,
+        ])
+        let rows = overlay.pendingRows(db: db)
+        XCTAssertEqual(rows.count, 1)
+        let r = try XCTUnwrap(rows.first)
+        XCTAssertEqual(r.model, "claude-opus-5-6")
+        XCTAssertEqual(r.cacheReadCost, 0.2, accuracy: 1e-12)
+        XCTAssertEqual(r.cacheCreationCost, 0.05, accuracy: 1e-12)
+        // 100×$4/1M + 20×$20/1M + 1M×$0.20/1M + 10000×$5/1M
+        XCTAssertEqual(r.totalCost, 0.2508, accuracy: 1e-12)
+    }
+
     // MARK: - 查价不分大小写（对齐上游 #8414：query_model_pricing_exact 的 `= ? COLLATE NOCASE`、前缀匹配的 LIKE）
 
     private func customModelLine(_ id: String, model: String) -> String {

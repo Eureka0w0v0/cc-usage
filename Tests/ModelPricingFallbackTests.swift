@@ -151,6 +151,28 @@ final class ModelPricingFallbackTests: XCTestCase {
         XCTAssertEqual(haiku.cacheCreation, 0.125)
     }
 
+    // Opus 5.6 / Sonnet 5.6：2026-12-22 对照官方定价页核过，价格与 5.5 相同——Opus $4 / $20、缓存读 0.05x = $0.20、
+    // 缓存写 1.25x = $5；Sonnet $2 / $10 / $0.10 / $2.50（$8 和 $4 是 1 小时档，本表只有 5 分钟一列）。
+    // 上游到 v4.0.60 仍没收录，先放 localExtras。
+    // 负责杀的变异体：删掉任一行（查不到价，记 $0）/ 整行照抄 opus-5、sonnet-5 / 两行的价互换 /
+    // 缓存读按 0.1x 录成 0.4、0.2 / 缓存写误录 1 小时档。
+    func testBuiltinTableHasOpus56AndSonnet56AtOfficialPrices() throws {
+        let cases: [(id: String, input: Double, output: Double, cacheRead: Double, cacheCreation: Double)] = [
+            ("claude-opus-5-6", 4, 20, 0.2, 5),
+            ("claude-sonnet-5-6", 2, 10, 0.1, 2.5),
+        ]
+        for c in cases {
+            // 1M 上下文标记、厂商路径都归到同一行
+            for id in [c.id, c.id + "[1m]", "anthropic/" + c.id] {
+                let row = try XCTUnwrap(ModelPricing.lookup(id), id)
+                XCTAssertEqual(row.input, c.input, id)
+                XCTAssertEqual(row.output, c.output, id)
+                XCTAssertEqual(row.cacheRead, c.cacheRead, id)
+                XCTAssertEqual(row.cacheCreation, c.cacheCreation, id)
+            }
+        }
+    }
+
     /// 三条 Grok Build 定价：先在 localExtras 先行，上游 v4.0.23 收录后改由生成区提供（同价）。
     /// `grok-` 不走前缀匹配、查价层也不剥 `-build`，所以必须逐条精确收录。
     /// 负责杀的变异体：漏掉任一条 / 单价抄错。
