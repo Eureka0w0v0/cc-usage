@@ -29,7 +29,7 @@ public enum ModelPricing {
         Row(input: i, output: o, cacheRead: cr, cacheCreation: cw)
     }
 
-    /// 对齐 cc-switch seed_model_pricing 的 253 条内置定价（同步至 v4.0.57）。
+    /// 对齐 cc-switch seed_model_pricing 的 257 条内置定价（同步至 v4.0.60）。
     /// 由 scripts/sync-pricing.sh 生成，勿手改；新模型先放下面的 `localExtras`。
     static let upstream: [String: Row] = [
         "claude-fable-5-2": R(8, 40, 0.2, 10),  // Claude Fable 5.2
@@ -138,6 +138,7 @@ public enum ModelPricing {
         "gemini-4-argon": R(4, 20, 0.2, 0),  // Gemini 4 Argon
         "gemini-4-carbon": R(4, 20, 0.2, 0),  // Gemini 4 Carbon
         "gemini-4-hydrogen": R(1.5, 7.5, 0.075, 0),  // Gemini 4 Hydrogen
+        "gemini-helium": R(1.5, 7.5, 0.075, 0),  // Gemini Helium
         "gemini-3.8-flash": R(0.75, 3.75, 0.075, 0),  // Gemini 3.8 Flash
         "gemini-3.7-flash": R(0.75, 3.75, 0.075, 0),  // Gemini 3.7 Flash
         "gemini-3.6-flash": R(0.75, 3.75, 0.075, 0),  // Gemini 3.6 Flash
@@ -219,6 +220,8 @@ public enum ModelPricing {
         "glm-5.3-flashx": R(0.37, 1.25, 0.075, 0),  // GLM-5.3-FlashX
         "glm-5-turbo": R(1.2, 4, 0.24, 0),  // GLM-5-Turbo
         "glm-5v-turbo": R(1.2, 4, 0.24, 0),  // GLM-5V-Turbo
+        "longcat-2.5": R(0.3, 1.2, 0.006, 0),  // LongCat-2.5
+        "longcat-2.0": R(0.3, 1.2, 0.006, 0),  // LongCat-2.0
         "mimo-v2-flash": R(0.09, 0.29, 0.009, 0),  // MiMo V2 Flash
         "mimo-v2-pro": R(0.435, 0.87, 0.0036, 0),  // MiMo V2 Pro
         "mimo-v2.5": R(0.14, 0.28, 0.0028, 0),  // MiMo V2.5
@@ -266,7 +269,8 @@ public enum ModelPricing {
         "grok-3": R(3, 15, 0.75, 0),  // Grok 3
         "grok-3-mini": R(0.25, 0.5, 0.075, 0),  // Grok 3 Mini
         "mistral-medium-3.5": R(1.5, 7.5, 0, 0),  // Mistral Medium 3.5
-        "mistral-small-4": R(0.1, 0.3, 0.01, 0),  // Mistral Small 4
+        "mistral-small-4": R(0.15, 0.6, 0.015, 0),  // Mistral Small 4
+        "mistral-small-2603": R(0.15, 0.6, 0.015, 0),  // Mistral Small 4
         "devstral-small-2-2512": R(0.1, 0.3, 0.01, 0),  // Devstral Small 2
         "magistral-small": R(0.5, 1.5, 0, 0),  // Magistral Small
         "codestral-2508": R(0.3, 0.9, 0.03, 0),  // Codestral

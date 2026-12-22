@@ -256,6 +256,26 @@ final class ModelPricingFallbackTests: XCTestCase {
         }
     }
 
+    // 上游 v4.0.58 ~ v4.0.60 的新收录与改价，2026-12-22 对照各家官方定价页核过：
+    // - Gemini Helium：标准档 $1.50 / $7.50 / $0.075，只有隐式缓存，没有缓存写入价。
+    // - LongCat-2.5：$0.30 / $1.20 / $0.006（限时折扣价，官方没给原价和截止日）。LongCat-2.0 官方页已不列，上游按同价收录。
+    // - Mistral Small 4：$0.15 / $0.60，之前录的是 0.10 / 0.30。官方页没列缓存读价，$0.015 是上游按输入价一成取的。
+    // 负责杀的变异体：漏同步新收录的行 / Mistral 还停在旧价。
+    func testBuiltinTableHasV4060PricesAtOfficialPrices() {
+        let expected: [String: (Double, Double, Double, Double)] = [
+            "gemini-helium": (1.5, 7.5, 0.075, 0),
+            "longcat-2.5": (0.3, 1.2, 0.006, 0),
+            "longcat-2.0": (0.3, 1.2, 0.006, 0),
+            "mistral-small-4": (0.15, 0.6, 0.015, 0),
+            "mistral-small-2603": (0.15, 0.6, 0.015, 0),
+        ]
+        for (id, p) in expected {
+            guard let row = ModelPricing.upstream[id] else { XCTFail("内置表缺少 \(id)"); continue }
+            XCTAssertEqual(row.input, p.0, id); XCTAssertEqual(row.output, p.1, id)
+            XCTAssertEqual(row.cacheRead, p.2, id); XCTAssertEqual(row.cacheCreation, p.3, id)
+        }
+    }
+
     // 本地先行区只在上游 seed 缺席时存在：上游收录后本用例报红，提醒把本地行删掉
     //（否则同一 id 两处各一份，下次改价容易漏）。顺带锁住「合并没把任何一边丢掉」。
     // 负责杀的变异体：table 只取 upstream 忘了 merge / localExtras 里塞了上游已有的 id。
